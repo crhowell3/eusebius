@@ -12,20 +12,18 @@
 #![allow(clippy::needless_pass_by_value)]
 
 mod alpha5;
-
-use std::collections::{HashMap, HashSet};
+mod existing;
+mod write;
 
 use sqlx::SqlitePool;
 use tauri::Manager;
 use tauri_plugin_dialog::DialogExt;
 
-use models::{
-    Family, ImportFormat, ImportPreview, ImportProblem, ImportRow, ImportStatus, ImportSummary,
-    Spouse,
-};
+use models::{ImportFormat, ImportPreview, ImportProblem, ImportRow, ImportSummary};
 
 use super::DbState;
-use alpha5::{Entry, Record};
+use existing::{Existing, file_categories};
+use write::insert_entries;
 
 /// Larger than any real Alpha 5 export; guards against picking the wrong
 /// file (a database or a video) and reading it all into memory.
@@ -121,55 +119,6 @@ fn read_file(path: &str, format: ImportFormat) -> Result<alpha5::Parsed, String>
     alpha5::parse(&bytes, format)
 }
 
-/// What's already in Eusebius, to tell new records from existing ones.
-struct Existing {
-    /// Family ID to head-of-household name.
-    households: HashMap<String, String>,
-    /// Family IDs that already have a spouse.
-    spouses: HashSet<String>,
-}
-
-impl Existing {
-    async fn load(pool: &SqlitePool) -> Result<Self, sqlx::Error> {
-        let households: Vec<(String, String, String)> =
-            sqlx::query_as("SELECT family_id, first_name, last_name FROM families")
-                .fetch_all(pool)
-                .await?;
-        let spouses: Vec<String> = sqlx::query_scalar("SELECT family_id FROM spouses")
-            .fetch_all(pool)
-            .await?;
-        Ok(Self {
-            households: households
-                .into_iter()
-                .map(|(id, first, last)| (id, format!("{first} {last}")))
-                .collect(),
-            spouses: spouses.into_iter().collect(),
-        })
-    }
-
-    fn status(&self, record: &Record) -> ImportStatus {
-        let id = record.family_id();
-        match record {
-            Record::Household(_) if self.households.contains_key(id) => ImportStatus::AlreadyExists,
-            Record::Spouse(_) if !self.households.contains_key(id) => ImportStatus::NoHousehold,
-            Record::Spouse(_) if self.spouses.contains(id) => ImportStatus::AlreadyExists,
-            Record::Household(_) | Record::Spouse(_) => ImportStatus::New,
-        }
-    }
-
-    /// City for a household; the household's name for a spouse.
-    fn detail(&self, record: &Record) -> String {
-        match record {
-            Record::Household(f) => f.city.clone(),
-            Record::Spouse(s) => self
-                .households
-                .get(&s.family_id)
-                .cloned()
-                .unwrap_or_default(),
-        }
-    }
-}
-
 fn preview(
     path: &str,
     format: ImportFormat,
@@ -183,16 +132,22 @@ fn preview(
         .unwrap_or(path)
         .to_string();
 
+    let file = file_categories(&parsed.entries);
     let rows = parsed
         .entries
         .into_iter()
-        .map(|e| ImportRow {
-            line: e.line,
-            family_id: e.record.family_id().to_string(),
-            name: e.record.name(),
-            detail: existing.detail(&e.record),
-            status: existing.status(&e.record),
-            warnings: e.warnings,
+        .map(|e| {
+            let (detail, note) = existing.detail(&e.record, &file);
+            let mut warnings = e.warnings;
+            warnings.extend(note);
+            ImportRow {
+                line: e.line,
+                code: e.record.code().to_string(),
+                name: e.record.name(),
+                detail,
+                status: existing.status(&e.record, &file),
+                warnings,
+            }
         })
         .collect();
 
@@ -213,149 +168,11 @@ fn preview(
     }
 }
 
-#[derive(Debug, Default, PartialEq, Eq)]
-struct Counts {
-    imported: usize,
-    existing: usize,
-    no_household: usize,
-}
-
-enum Outcome {
-    Inserted,
-    Exists,
-    NoHousehold,
-}
-
-/// Inserts every entry in one transaction.
-async fn insert_entries(pool: &SqlitePool, entries: &[Entry]) -> Result<Counts, sqlx::Error> {
-    let mut tx = pool.begin().await?;
-    let mut counts = Counts::default();
-
-    for entry in entries {
-        let outcome = match &entry.record {
-            Record::Household(family) => insert_family(&mut tx, family).await?,
-            Record::Spouse(spouse) => insert_spouse(&mut tx, spouse).await?,
-        };
-        let counter = match outcome {
-            Outcome::Inserted => &mut counts.imported,
-            Outcome::Exists => &mut counts.existing,
-            Outcome::NoHousehold => &mut counts.no_household,
-        };
-        *counter = counter.saturating_add(1);
-    }
-
-    tx.commit().await?;
-    Ok(counts)
-}
-
-/// Same columns and `persons` row as adding a family in the app, but keeps
-/// the family ID from the file.
-async fn insert_family(
-    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
-    family: &Family,
-) -> Result<Outcome, sqlx::Error> {
-    let inserted = sqlx::query(
-        "INSERT INTO families (family_id, mail_route, last_name, first_name, is_member, is_active,
-            date_of_birth, anniversary_month, anniversary_day, home_phone, cell_phone, work_phone,
-            address, city, state, zip, email_address, on_bulletin_email_list)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(family_id) DO NOTHING",
-    )
-    .bind(&family.family_id)
-    .bind(&family.mail_route)
-    .bind(&family.last_name)
-    .bind(&family.first_name)
-    .bind(family.is_member)
-    .bind(family.is_active)
-    .bind(&family.date_of_birth)
-    .bind(&family.anniversary_month)
-    .bind(&family.anniversary_day)
-    .bind(&family.home_phone)
-    .bind(&family.cell_phone)
-    .bind(&family.work_phone)
-    .bind(&family.address)
-    .bind(&family.city)
-    .bind(&family.state)
-    .bind(&family.zip)
-    .bind(&family.email_address)
-    .bind(family.on_bulletin_email_list)
-    .execute(&mut **tx)
-    .await?
-    .rows_affected()
-        == 1;
-
-    if !inserted {
-        return Ok(Outcome::Exists);
-    }
-    sqlx::query(
-        "INSERT INTO persons (family_id, role, first_name, last_name)
-         VALUES (?, 'head', ?, ?)",
-    )
-    .bind(&family.family_id)
-    .bind(&family.first_name)
-    .bind(&family.last_name)
-    .execute(&mut **tx)
-    .await?;
-    Ok(Outcome::Inserted)
-}
-
-/// Same columns and `persons` row as saving a spouse in the app. The
-/// household must already exist, and an existing spouse is left alone.
-async fn insert_spouse(
-    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
-    spouse: &Spouse,
-) -> Result<Outcome, sqlx::Error> {
-    let has_household: bool =
-        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM families WHERE family_id = ?)")
-            .bind(&spouse.family_id)
-            .fetch_one(&mut **tx)
-            .await?;
-    if !has_household {
-        return Ok(Outcome::NoHousehold);
-    }
-
-    let inserted = sqlx::query(
-        "INSERT INTO spouses
-            (family_id, first_name, last_name, date_of_birth,
-             is_member, is_active, cell_phone, work_phone,
-             email_address, on_bulletin_email_list)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(family_id) DO NOTHING",
-    )
-    .bind(&spouse.family_id)
-    .bind(&spouse.first_name)
-    .bind(&spouse.last_name)
-    .bind(&spouse.date_of_birth)
-    .bind(spouse.is_member)
-    .bind(spouse.is_active)
-    .bind(&spouse.cell_phone)
-    .bind(&spouse.work_phone)
-    .bind(&spouse.email_address)
-    .bind(spouse.on_bulletin_email_list)
-    .execute(&mut **tx)
-    .await?
-    .rows_affected()
-        == 1;
-
-    if !inserted {
-        return Ok(Outcome::Exists);
-    }
-    sqlx::query(
-        "INSERT INTO persons (family_id, role, first_name, last_name)
-         VALUES (?, 'spouse', ?, ?)
-         ON CONFLICT(family_id, role) WHERE role IN ('head', 'spouse') DO NOTHING",
-    )
-    .bind(&spouse.family_id)
-    .bind(&spouse.first_name)
-    .bind(&spouse.last_name)
-    .execute(&mut **tx)
-    .await?;
-    Ok(Outcome::Inserted)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use models::ImportStatus;
+    use write::Counts;
 
     const MEMBERS: &[u8] = b"FAMILY_ID,RT,TITLE,LAST_NAME,FIRST_NAME,MBR,ACTIVE,DOB,BIRTH_MONTH,BIRTH_MONTH_NBR,BIRTH_DAY,ANN_MONTH,ANN_MONTH_NBR,ANN_DAY,HOME_PHONE,CELL,WORK_PHONE,ADDRESS,CITY,STATE,ZIP,EMAIL_ADDRESS,EMAIL_BULLETIN,INACTIVE,\r\n\
 0478,000,M/M,Rivera,Grace,T,T,03/01/2000,Mar,3,1,Oct,10,9,,9315550101,,100 Example Road,Springfield,TN,37000,grace@example.com,T,F,\r\n\
@@ -472,7 +289,7 @@ mod tests {
             import(&pool, MEMBERS, ImportFormat::Members).await;
 
             let p = shown(&pool, SPOUSES, ImportFormat::Spouses).await;
-            let statuses: Vec<_> = p.rows.iter().map(|r| (r.family_id.as_str(), r.status, r.detail.as_str())).collect();
+            let statuses: Vec<_> = p.rows.iter().map(|r| (r.code.as_str(), r.status, r.detail.as_str())).collect();
             assert_eq!(
                 statuses,
                 [
@@ -523,6 +340,180 @@ mod tests {
                     .await
                     .expect("spouse");
             assert_eq!(name, "Samuel");
+        });
+    }
+
+    const CHILDREN: &[u8] = b"FAMILY_ID,LAST_NAME,FIRST_NAME,GROUP,MBR,ACTIVE,CELL,DOB,BIRTH_MONTH,BIRTH_MONTH_NBR,BIRTH_DAY,EMAIL_ADDRESS,EMAIL_BULLETIN,MONTH_NUMBER,\r\n\
+0478,Rivera,Anna,K,T,T,,04/02/2015,Apr,4,2,,F,4,\r\n\
+0478,Rivera,Ben,3,F,T,9315550606,08/09/2012,Aug,8,9,ben@example.com,T,8,\r\n\
+0999,Nobody,Kim,1,T,T,,,,,,,F,,\r\n\
+\r\n";
+
+    const BAPTISMS: &[u8] = b"FAMILY_ID,LAST_NAME,FIRST_NAME,DATE_BAPTISED,WITNESS,WHERE_BAPTISED,\r\n\
+0478,Rivera,Grace,06/15/2014,Elijah Turner,Main sanctuary,\r\n\
+0555,Stone,Lee,01/02/1990,,Creek,\r\n\
+\r\n";
+
+    const DEATHS: &[u8] = b"LAST_NAME,FIRST_NAME,YEAR_OF_DEATH,DAY_OF_DEATH,MON_OF_DEATH,MONTH_NBR,\r\n\
+Lane,Ada,2025,3,Nov,11,\r\n\
+Reed,Bo,2026,15,Jan,1,\r\n\
+\r\n";
+
+    async fn count(pool: &SqlitePool, sql: &'static str) -> i64 {
+        sqlx::query_scalar(sql).fetch_one(pool).await.expect("count")
+    }
+
+    #[test]
+    fn children_join_their_household_with_a_person_row() {
+        with_db(async |pool| {
+            import(&pool, MEMBERS, ImportFormat::Members).await;
+
+            let p = shown(&pool, CHILDREN, ImportFormat::Children).await;
+            let rows: Vec<_> = p.rows.iter().map(|r| (r.name.as_str(), r.status, r.detail.as_str())).collect();
+            assert_eq!(
+                rows,
+                [
+                    ("Anna Rivera", ImportStatus::New, "Grace Rivera"),
+                    ("Ben Rivera", ImportStatus::New, "Grace Rivera"),
+                    ("Kim Nobody", ImportStatus::NoHousehold, ""),
+                ]
+            );
+
+            let counts = import(&pool, CHILDREN, ImportFormat::Children).await;
+            assert_eq!(counts, Counts { imported: 2, existing: 0, no_household: 1 });
+
+            // Each child is linked to a 'child' person row, as in the app.
+            let linked = count(
+                &pool,
+                "SELECT COUNT(*) FROM children c JOIN persons p ON p.id = c.person_id
+                 WHERE p.role = 'child' AND p.first_name = c.first_name",
+            )
+            .await;
+            assert_eq!(linked, 2);
+
+            let again = import(&pool, CHILDREN, ImportFormat::Children).await;
+            assert_eq!(again, Counts { imported: 0, existing: 2, no_household: 1 });
+            assert_eq!(count(&pool, "SELECT COUNT(*) FROM children").await, 2);
+        });
+    }
+
+    #[test]
+    fn baptisms_and_deaths_import_once() {
+        with_db(async |pool| {
+            let p = shown(&pool, BAPTISMS, ImportFormat::Baptisms).await;
+            assert_eq!(p.new_count(), 2);
+            assert_eq!(p.rows.first().map(|r| r.detail.as_str()), Some("2014-06-15"));
+
+            let counts = import(&pool, BAPTISMS, ImportFormat::Baptisms).await;
+            assert_eq!(counts, Counts { imported: 2, existing: 0, no_household: 0 });
+            let again = import(&pool, BAPTISMS, ImportFormat::Baptisms).await;
+            assert_eq!(again.existing, 2);
+
+            let p = shown(&pool, DEATHS, ImportFormat::Deaths).await;
+            assert_eq!(p.rows.iter().map(|r| r.code.as_str()).collect::<Vec<_>>(), ["", ""]);
+            let counts = import(&pool, DEATHS, ImportFormat::Deaths).await;
+            assert_eq!(counts.imported, 2);
+            let date: String =
+                sqlx::query_scalar("SELECT date_of_death FROM deaths WHERE first_name = 'Ada'")
+                    .fetch_one(&pool)
+                    .await
+                    .expect("death");
+            assert_eq!(date, "2025-11-03");
+            let again = import(&pool, DEATHS, ImportFormat::Deaths).await;
+            assert_eq!(again, Counts { imported: 0, existing: 2, no_household: 0 });
+        });
+    }
+
+    const WORKS: &[u8] = include_bytes!("import/testdata/alpha5_works.asc");
+
+    #[test]
+    fn works_file_creates_categories_and_files_works_under_them() {
+        with_db(async |pool| {
+            let p = shown(&pool, WORKS, ImportFormat::Works).await;
+            assert!(p.problems.is_empty(), "{:?}", p.problems);
+            assert_eq!(p.new_count(), 88, "16 categories and 72 works");
+            let i5 = p.rows.iter().find(|r| r.code == "I5").expect("I5");
+            assert_eq!(i5.detail, "MEMBER CARE & INVOLVEMENT");
+            assert_eq!(p.warning_count(), 0);
+
+            let counts = import(&pool, WORKS, ImportFormat::Works).await;
+            assert_eq!(counts, Counts { imported: 88, existing: 0, no_household: 0 });
+
+            // Categories are tagged with their letter, alongside Miscellaneous.
+            let categories: Vec<(String, String)> =
+                sqlx::query_as("SELECT tag, name FROM categories ORDER BY tag")
+                    .fetch_all(&pool)
+                    .await
+                    .expect("categories");
+            assert_eq!(categories.len(), 17);
+            assert_eq!(categories.first(), Some(&("A".to_string(), "ADULT EDUCATION".to_string())));
+
+            // Works listed before their category (E4, D6, P4) still land in it,
+            // and the same description in two categories is kept twice.
+            let placed: Vec<(String, String)> = sqlx::query_as(
+                "SELECT c.tag, w.description FROM works w JOIN categories c ON c.id = w.category_id
+                 WHERE w.description IN ('DRIVE CHURCH VAN', 'READ SCRIPTURE PUBLICLY', 'HOST AN EVENT IN YOUR HOME')
+                 ORDER BY c.tag",
+            )
+            .fetch_all(&pool)
+            .await
+            .expect("works");
+            assert_eq!(
+                placed,
+                [
+                    ("E".to_string(), "DRIVE CHURCH VAN".to_string()),
+                    ("K".to_string(), "HOST AN EVENT IN YOUR HOME".to_string()),
+                    ("M".to_string(), "HOST AN EVENT IN YOUR HOME".to_string()),
+                    ("P".to_string(), "READ SCRIPTURE PUBLICLY".to_string()),
+                ]
+            );
+            assert_eq!(count(&pool, "SELECT COUNT(*) FROM works").await, 72);
+
+            // Running it again adds nothing.
+            let p = shown(&pool, WORKS, ImportFormat::Works).await;
+            assert_eq!((p.new_count(), p.existing_count()), (0, 88));
+            let again = import(&pool, WORKS, ImportFormat::Works).await;
+            assert_eq!(again, Counts { imported: 0, existing: 88, no_household: 0 });
+        });
+    }
+
+    #[test]
+    fn works_reuse_existing_categories_and_fall_back_to_miscellaneous() {
+        with_db(async |pool| {
+            // A category made by hand with the same name but a different tag.
+            sqlx::query("INSERT INTO categories (tag, name) VALUES ('WOR', 'Worship')")
+                .execute(&pool)
+                .await
+                .expect("seed");
+            let file = b"WORK_CODE,DESCRIPTION,\r\nP0,WORSHIP,\r\nP1,LEAD SINGING,\r\nZ1,ORPHAN WORK,\r\n";
+
+            let p = shown(&pool, file, ImportFormat::Works).await;
+            let rows: Vec<_> = p.rows.iter().map(|r| (r.code.as_str(), r.status, r.detail.as_str())).collect();
+            assert_eq!(
+                rows,
+                [
+                    ("P0", ImportStatus::AlreadyExists, "(category)"),
+                    ("P1", ImportStatus::New, "Worship"),
+                    ("Z1", ImportStatus::New, "Miscellaneous"),
+                ]
+            );
+            assert!(p.rows.get(2).is_some_and(|r| r.warnings.iter().any(|w| w.contains("Z0"))));
+
+            let counts = import(&pool, file, ImportFormat::Works).await;
+            assert_eq!(counts, Counts { imported: 2, existing: 1, no_household: 0 });
+            let placed: Vec<(String, String)> = sqlx::query_as(
+                "SELECT c.tag, w.description FROM works w JOIN categories c ON c.id = w.category_id ORDER BY c.tag",
+            )
+            .fetch_all(&pool)
+            .await
+            .expect("works");
+            assert_eq!(
+                placed,
+                [
+                    ("MISC".to_string(), "ORPHAN WORK".to_string()),
+                    ("WOR".to_string(), "LEAD SINGING".to_string()),
+                ]
+            );
         });
     }
 }

@@ -230,6 +230,7 @@ pub fn import_tab() -> Html {
         || html! {},
         |p| {
             let row_noun = p.format.noun();
+            let code_label = p.format.code_label();
             let problems = if p.problems.is_empty() {
                 html! {}
             } else {
@@ -304,8 +305,10 @@ pub fn import_tab() -> Html {
                                 <table class="works-table">
                                     <colgroup>
                                         <col style="width: 64px" />
-                                        <col style="width: 90px" />
-                                        <col style="width: 20%" />
+                                        if code_label.is_some() {
+                                            <col style="width: 90px" />
+                                        }
+                                        <col style="width: 26%" />
                                         <col style="width: 18%" />
                                         <col style="width: 160px" />
                                         <col />
@@ -313,7 +316,9 @@ pub fn import_tab() -> Html {
                                     <thead>
                                         <tr>
                                             <th class="works-table-th">{ "Line" }</th>
-                                            <th class="works-table-th">{ "Family #" }</th>
+                                            if let Some(label) = code_label {
+                                                <th class="works-table-th">{ label }</th>
+                                            }
                                             <th class="works-table-th">{ "Name" }</th>
                                             <th class="works-table-th">{ p.format.detail_label() }</th>
                                             <th class="works-table-th">{ "Status" }</th>
@@ -324,9 +329,11 @@ pub fn import_tab() -> Html {
                                         { for p.rows.iter().map(|row| html! {
                                             <tr class="works-table-row" key={ row.line }>
                                                 <td class="works-table-td import-line">{ row.line }</td>
-                                                <td class="works-table-td">
-                                                    <span class="works-table-code-badge">{ &row.family_id }</span>
-                                                </td>
+                                                if code_label.is_some() {
+                                                    <td class="works-table-td">
+                                                        <span class="works-table-code-badge">{ &row.code }</span>
+                                                    </td>
+                                                }
                                                 <td class="works-table-td">{ &row.name }</td>
                                                 <td class="works-table-td">{ &row.detail }</td>
                                                 <td class="works-table-td">{ status_badge(row.status) }</td>
@@ -384,7 +391,7 @@ pub fn import_tab() -> Html {
                         <div class="settings-row-label">
                             <span class="settings-label" id="import-format-label">{ "Data format" }</span>
                             <span class="settings-description">
-                                { format!("{} Goes into the {} table.", fmt.description(), fmt.table()) }
+                                { format!("{} Goes into {}.", fmt.description(), fmt.destination()) }
                             </span>
                         </div>
                         <div class="settings-row-control">

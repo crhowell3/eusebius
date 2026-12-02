@@ -12,10 +12,21 @@ pub enum ImportFormat {
     #[default]
     Members,
     Spouses,
+    Children,
+    Baptisms,
+    Deaths,
+    Works,
 }
 
 impl ImportFormat {
-    pub const ALL: [Self; 2] = [Self::Members, Self::Spouses];
+    pub const ALL: [Self; 6] = [
+        Self::Members,
+        Self::Spouses,
+        Self::Children,
+        Self::Baptisms,
+        Self::Deaths,
+        Self::Works,
+    ];
 
     /// Name of the Alpha 5 table.
     #[must_use]
@@ -23,15 +34,23 @@ impl ImportFormat {
         match self {
             Self::Members => "Members",
             Self::Spouses => "Spouses",
+            Self::Children => "Children",
+            Self::Baptisms => "Baptisms",
+            Self::Deaths => "Deaths",
+            Self::Works => "Works",
         }
     }
 
-    /// The Eusebius table the rows go into.
+    /// Where the rows go, as a phrase: "the families table".
     #[must_use]
-    pub const fn table(self) -> &'static str {
+    pub const fn destination(self) -> &'static str {
         match self {
-            Self::Members => "families",
-            Self::Spouses => "spouses",
+            Self::Members => "the families table",
+            Self::Spouses => "the spouses table",
+            Self::Children => "the children table",
+            Self::Baptisms => "the baptisms table",
+            Self::Deaths => "the deaths table",
+            Self::Works => "the categories and works tables",
         }
     }
 
@@ -44,6 +63,16 @@ impl ImportFormat {
             Self::Spouses => {
                 "Each row is the spouse of a household with the same family ID. \
                  The household must already be in Eusebius, so import Members first."
+            }
+            Self::Children => {
+                "Each row is a child of the household with the same family ID; a household can have several. \
+                 The household must already be in Eusebius, so import Members first."
+            }
+            Self::Baptisms => "Each row is a baptism. Eusebius keeps one baptism per family ID.",
+            Self::Deaths => "Each row is a death, dated from its year, month and day columns.",
+            Self::Works => {
+                "Codes ending in 0 (A0, B0, ...) are categories; other codes with the same letter \
+                 (A1, A2, ...) are work items in that category."
             }
         }
     }
@@ -93,6 +122,39 @@ impl ImportFormat {
                 "EMAIL_ADDRESS",
                 "EMAIL_BULLETIN",
             ],
+            Self::Children => &[
+                "FAMILY_ID",
+                "LAST_NAME",
+                "FIRST_NAME",
+                "GROUP",
+                "MBR",
+                "ACTIVE",
+                "CELL",
+                "DOB",
+                "BIRTH_MONTH",
+                "BIRTH_MONTH_NBR",
+                "BIRTH_DAY",
+                "EMAIL_ADDRESS",
+                "EMAIL_BULLETIN",
+                "MONTH_NUMBER",
+            ],
+            Self::Baptisms => &[
+                "FAMILY_ID",
+                "LAST_NAME",
+                "FIRST_NAME",
+                "DATE_BAPTISED",
+                "WITNESS",
+                "WHERE_BAPTISED",
+            ],
+            Self::Deaths => &[
+                "LAST_NAME",
+                "FIRST_NAME",
+                "YEAR_OF_DEATH",
+                "DAY_OF_DEATH",
+                "MON_OF_DEATH",
+                "MONTH_NBR",
+            ],
+            Self::Works => &["WORK_CODE", "DESCRIPTION"],
         }
     }
 
@@ -100,7 +162,11 @@ impl ImportFormat {
     #[must_use]
     pub const fn required_columns(self) -> &'static [&'static str] {
         match self {
-            Self::Members | Self::Spouses => &["FAMILY_ID", "LAST_NAME", "FIRST_NAME"],
+            Self::Members | Self::Spouses | Self::Children | Self::Baptisms => {
+                &["FAMILY_ID", "LAST_NAME", "FIRST_NAME"]
+            }
+            Self::Deaths => &["LAST_NAME", "FIRST_NAME"],
+            Self::Works => &["WORK_CODE", "DESCRIPTION"],
         }
     }
 
@@ -111,7 +177,12 @@ impl ImportFormat {
     pub const fn distinctive_columns(self) -> &'static [&'static str] {
         match self {
             Self::Members => &["RT", "ADDRESS", "CITY", "STATE", "ZIP", "HOME_PHONE", "ANN_MONTH"],
+            // Every Spouses column is also a Members column.
             Self::Spouses => &[],
+            Self::Children => &["GROUP", "MONTH_NUMBER"],
+            Self::Baptisms => &["DATE_BAPTISED", "WITNESS", "WHERE_BAPTISED"],
+            Self::Deaths => &["YEAR_OF_DEATH", "DAY_OF_DEATH", "MON_OF_DEATH", "MONTH_NBR"],
+            Self::Works => &["WORK_CODE", "DESCRIPTION"],
         }
     }
 
@@ -121,6 +192,35 @@ impl ImportFormat {
         match self {
             Self::Members => ("household", "households"),
             Self::Spouses => ("spouse", "spouses"),
+            Self::Children => ("child", "children"),
+            Self::Baptisms => ("baptism", "baptisms"),
+            Self::Deaths => ("death", "deaths"),
+            Self::Works => ("item", "items"),
+        }
+    }
+
+    /// Why a repeated record is skipped, finishing "…appears more than
+    /// once in the file; ___, so only the first is imported."
+    #[must_use]
+    pub const fn duplicate_rule(self) -> &'static str {
+        match self {
+            Self::Members => "a family ID belongs to one household",
+            Self::Spouses => "a family has one spouse",
+            Self::Children => "it's the same child",
+            Self::Baptisms => "Eusebius keeps one baptism per family ID",
+            Self::Deaths => "it's the same record",
+            Self::Works => "each work code is used once",
+        }
+    }
+
+    /// Heading of the code column in the preview table, or `None` when the
+    /// format has no code (deaths).
+    #[must_use]
+    pub const fn code_label(self) -> Option<&'static str> {
+        match self {
+            Self::Members | Self::Spouses | Self::Children | Self::Baptisms => Some("Family #"),
+            Self::Deaths => None,
+            Self::Works => Some("Code"),
         }
     }
 
@@ -129,7 +229,10 @@ impl ImportFormat {
     pub const fn detail_label(self) -> &'static str {
         match self {
             Self::Members => "City",
-            Self::Spouses => "Household",
+            Self::Spouses | Self::Children => "Household",
+            Self::Baptisms => "Baptized",
+            Self::Deaths => "Died",
+            Self::Works => "Category",
         }
     }
 }
@@ -151,10 +254,12 @@ pub enum ImportStatus {
 pub struct ImportRow {
     /// Line number in the file (1 = header).
     pub line: usize,
-    pub family_id: String,
+    /// Family ID, or work code for Works; empty for Deaths.
+    /// See [`ImportFormat::code_label`].
+    pub code: String,
     pub name: String,
-    /// Format-specific context: the city for a household, the household's
-    /// name for a spouse. See [`ImportFormat::detail_label`].
+    /// Format-specific context, e.g. the city for a household or the
+    /// household's name for a spouse. See [`ImportFormat::detail_label`].
     pub detail: String,
     pub status: ImportStatus,
     /// Things that were adjusted or dropped, e.g. an unreadable date.
