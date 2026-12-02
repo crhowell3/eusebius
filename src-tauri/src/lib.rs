@@ -10,6 +10,9 @@ use tauri::Manager;
 ///
 /// Returns an error if the Tauri application fails to start or run.
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
+// `tauri::generate_context!` expands to code that calls `process::exit`;
+// it is Tauri's, not ours, so the lint is silenced for this function only.
+#[allow(clippy::exit)]
 pub fn run() -> tauri::Result<()> {
     tauri::Builder::default()
         .setup(|app| {
@@ -100,7 +103,7 @@ pub fn run() -> tauri::Result<()> {
             backup::create_backup,
             backup::delete_backup,
             // Print
-            print::print_birthdays,
+            print::print_report,
             // App / misc
             general::get_app_data_dir,
             general::exit_app,

@@ -1,5 +1,8 @@
 use serde::{Deserialize, Serialize};
 
+pub mod reports;
+pub use reports::*;
+
 /// UI scale choices offered in Settings, as percentages.
 pub const UI_SCALE_OPTIONS: [u32; 6] = [80, 90, 100, 110, 125, 150];
 pub const UI_SCALE_DEFAULT: u32 = 100;

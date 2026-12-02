@@ -1232,6 +1232,11 @@ kbd {
 .settings-banner--error {
     border-color: var(--color-danger-border);
 }
+.settings-banner--warning {
+    background: var(--color-warning-bg);
+    color: var(--color-warning);
+    border-color: var(--color-warning-border);
+}
 .backup-message--success,
 .settings-banner--success {
     background: var(--color-success-bg);
@@ -1721,7 +1726,8 @@ kbd {
 .member-tab-root,
 .backup-tab-root,
 .assignments-root,
-.settings-root {
+.settings-root,
+.print-root {
     display: flex;
     flex-direction: column;
     gap: var(--space-4);
@@ -2126,4 +2132,44 @@ kbd {
 .assignments-work-desc {
     font-size: var(--text-sm);
     color: var(--text-primary);
+}
+
+/* ── Print reports ── */
+.print-layout {
+    display: grid;
+    grid-template-columns: 240px minmax(0, 1fr);
+    gap: var(--space-4);
+    align-items: start;
+    max-width: var(--container-lg);
+}
+@media (max-width: 760px) {
+    .print-layout {
+        grid-template-columns: 1fr;
+    }
+}
+.print-report-name {
+    font-weight: var(--weight-medium);
+}
+.print-description {
+    padding: var(--space-3) var(--space-4);
+    font-size: var(--text-sm);
+    color: var(--text-secondary);
+    border-bottom: 1px solid var(--border-subtle);
+}
+.print-select {
+    width: 220px;
+}
+.print-footer {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--space-3);
+    flex-wrap: wrap;
+    padding: var(--space-3) var(--space-4);
+    background: var(--bg-sunken);
+    border-top: 1px solid var(--border-subtle);
+}
+.print-footer .settings-banner {
+    flex: 1 1 260px;
+    padding-block: var(--space-2);
 }

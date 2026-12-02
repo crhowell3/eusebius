@@ -4,7 +4,7 @@ use wasm_bindgen_futures::spawn_local;
 use yew::prelude::*;
 
 use crate::tabs::{
-    AssignmentsTab, BackupsTabBody, BaptismsTabBody, DeathTabBody, MainMenu, MemberTabBody,
+    AssignmentsTab, BackupsTabBody, BaptismsTabBody, DeathTabBody, MainMenu, MemberTabBody, PrintTab,
     SettingsTabBody, ViewTables, WorkTabBody,
 };
 
@@ -34,6 +34,7 @@ fn tab_pane(props: &TabPaneProps) -> Html {
         "update-baptisms" => html! { <BaptismsTabBody /> },
         "update-assignments" => html! { <AssignmentsTab /> },
         "perform-backup" => html! { <BackupsTabBody /> },
+        "print-reports" => html! { <PrintTab /> },
         "view-tables" => html! { <ViewTables /> },
         "settings" => html! { <SettingsTabBody /> },
         _ => html! {},

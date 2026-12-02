@@ -5,6 +5,7 @@ pub enum Action {
     Assignments,
     Baptisms,
     Deaths,
+    Print,
     TableList,
     Backup,
     Settings,
@@ -13,70 +14,79 @@ pub enum Action {
 }
 
 impl Action {
-    pub fn label(self) -> &'static str {
+    #[must_use]
+    pub const fn label(self) -> &'static str {
         match self {
-            Action::Members => "Members",
-            Action::Works => "Works",
-            Action::Assignments => "Assignments",
-            Action::Baptisms => "Baptisms",
-            Action::Deaths => "Deaths",
-            Action::TableList => "Table list",
-            Action::Backup => "Perform backup",
-            Action::Settings => "Settings",
-            Action::About => "About Eusebius",
-            Action::Exit => "Exit",
+            Self::Members => "Members",
+            Self::Works => "Works",
+            Self::Assignments => "Assignments",
+            Self::Baptisms => "Baptisms",
+            Self::Deaths => "Deaths",
+            Self::Print => "Print reports",
+            Self::TableList => "Table list",
+            Self::Backup => "Perform backup",
+            Self::Settings => "Settings",
+            Self::About => "About Eusebius",
+            Self::Exit => "Exit",
         }
     }
 
-    pub fn id(self) -> &'static str {
+    #[must_use]
+    pub const fn id(self) -> &'static str {
         match self {
-            Action::Members => "update-members",
-            Action::Works => "update-works",
-            Action::Assignments => "update-assignments",
-            Action::Baptisms => "update-baptisms",
-            Action::Deaths => "update-deaths",
-            Action::TableList => "view-tables",
-            Action::Backup => "perform-backup",
-            Action::Settings => "settings",
-            Action::About => "about",
-            Action::Exit => "exit",
+            Self::Members => "update-members",
+            Self::Works => "update-works",
+            Self::Assignments => "update-assignments",
+            Self::Baptisms => "update-baptisms",
+            Self::Deaths => "update-deaths",
+            Self::Print => "print-reports",
+            Self::TableList => "view-tables",
+            Self::Backup => "perform-backup",
+            Self::Settings => "settings",
+            Self::About => "about",
+            Self::Exit => "exit",
         }
     }
 
-    pub fn shortcut_key(self) -> Option<&'static str> {
+    #[must_use]
+    pub const fn shortcut_key(self) -> Option<&'static str> {
         match self {
-            Action::Members => Some("1"),
-            Action::Works => Some("2"),
-            Action::Assignments => Some("3"),
-            Action::Baptisms => Some("4"),
-            Action::Deaths => Some("5"),
-            Action::TableList => Some("t"),
-            Action::Backup => Some("b"),
-            Action::Settings => Some(","),
-            Action::About | Action::Exit => None,
+            Self::Members => Some("1"),
+            Self::Works => Some("2"),
+            Self::Assignments => Some("3"),
+            Self::Baptisms => Some("4"),
+            Self::Deaths => Some("5"),
+            Self::Print => Some("p"),
+            Self::TableList => Some("t"),
+            Self::Backup => Some("b"),
+            Self::Settings => Some(","),
+            Self::About | Self::Exit => None,
         }
     }
 
+    #[must_use]
     pub fn shortcut_label(self) -> Option<String> {
         self.shortcut_key()
             .map(|k| format!("Ctrl {}", k.to_uppercase()))
     }
 
-    fn keywords(self) -> &'static str {
+    const fn keywords(self) -> &'static str {
         match self {
-            Action::Members => "people update edit",
-            Action::Works => "update edit",
-            Action::Assignments => "update edit roles",
-            Action::Baptisms => "update edit",
-            Action::Deaths => "update edit",
-            Action::TableList => "tables database browse",
-            Action::Backup => "save export copy",
-            Action::Settings => "preferences options",
-            Action::About => "version info",
-            Action::Exit => "quit close",
+            Self::Members => "people update edit",
+            Self::Works | Self::Baptisms | Self::Deaths => "update edit",
+            Self::Assignments => "update edit roles",
+            Self::Print => {
+                "print report pdf birthdays anniversaries directory sign-up signup email deaths baptisms"
+            }
+            Self::TableList => "tables database browse",
+            Self::Backup => "save export copy",
+            Self::Settings => "preferences options",
+            Self::About => "version info",
+            Self::Exit => "quit close",
         }
     }
 
+    #[must_use]
     pub fn matches(self, query: &str) -> bool {
         let q = query.trim().to_lowercase();
         if q.is_empty() {
@@ -86,7 +96,8 @@ impl Action {
         q.split_whitespace().all(|word| hay.contains(word))
     }
 
-    pub fn from_shortcut(key: &str) -> Option<Action> {
+    #[must_use]
+    pub fn from_shortcut(key: &str) -> Option<Self> {
         let key = key.to_lowercase();
         ALL.iter()
             .copied()
@@ -94,12 +105,13 @@ impl Action {
     }
 }
 
-const ALL: [Action; 10] = [
+const ALL: [Action; 11] = [
     Action::Members,
     Action::Works,
     Action::Assignments,
     Action::Baptisms,
     Action::Deaths,
+    Action::Print,
     Action::TableList,
     Action::Backup,
     Action::Settings,
@@ -125,7 +137,7 @@ pub const GROUPS: &[Group] = &[
     },
     Group {
         label: "Data",
-        actions: &[Action::TableList, Action::Backup],
+        actions: &[Action::Print, Action::TableList, Action::Backup],
     },
 ];
 
