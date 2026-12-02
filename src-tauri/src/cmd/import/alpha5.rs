@@ -1,52 +1,45 @@
-//! Reads an Alpha 5 Members export (`.asc`): comma-separated, a header row,
-//! `T`/`F` booleans, `MM/DD/YYYY` dates. Each row is one household and
-//! becomes a Eusebius family (head of household).
+//! Reads Alpha 5 exports (`.asc`): comma-separated, a header row, `T`/`F`
+//! booleans, `MM/DD/YYYY` dates. Which table a file came from is chosen by
+//! the user as an [`ImportFormat`]:
+//!
+//! - Members: each row is a household, a Eusebius family (head of household).
+//! - Spouses: each row is the spouse of the household with that family ID.
 //!
 //! Nothing here touches the database. A row that can't be imported becomes
 //! a [`Problem`]; a value that had to be adjusted or dropped becomes a
-//! warning on the household, so the user sees both before importing.
+//! warning on the record, so the user sees both before importing.
 
 use std::collections::{HashMap, HashSet};
 
-use models::{Family, MONTH_NAMES, month_name};
+use models::{Family, ImportFormat, MONTH_NAMES, Spouse, month_name};
 
-/// Columns without which a row can't become a family.
-const REQUIRED: [&str; 3] = ["FAMILY_ID", "LAST_NAME", "FIRST_NAME"];
+/// One row, converted for the table its format fills.
+pub enum Record {
+    Household(Family),
+    Spouse(Spouse),
+}
 
-/// Every Alpha 5 Members column this importer reads. `TITLE`,
-/// `BIRTH_MONTH`, `BIRTH_MONTH_NBR` and `BIRTH_DAY` are only used to warn
-/// about birthdays that have no year.
-const KNOWN: [&str; 24] = [
-    "FAMILY_ID",
-    "RT",
-    "TITLE",
-    "LAST_NAME",
-    "FIRST_NAME",
-    "MBR",
-    "ACTIVE",
-    "DOB",
-    "BIRTH_MONTH",
-    "BIRTH_MONTH_NBR",
-    "BIRTH_DAY",
-    "ANN_MONTH",
-    "ANN_MONTH_NBR",
-    "ANN_DAY",
-    "HOME_PHONE",
-    "CELL",
-    "WORK_PHONE",
-    "ADDRESS",
-    "CITY",
-    "STATE",
-    "ZIP",
-    "EMAIL_ADDRESS",
-    "EMAIL_BULLETIN",
-    "INACTIVE",
-];
+impl Record {
+    pub fn family_id(&self) -> &str {
+        match self {
+            Self::Household(f) => &f.family_id,
+            Self::Spouse(s) => &s.family_id,
+        }
+    }
 
-/// A household ready to insert, with notes about anything adjusted.
-pub struct Household {
+    pub fn name(&self) -> String {
+        let (first, last) = match self {
+            Self::Household(f) => (&f.first_name, &f.last_name),
+            Self::Spouse(s) => (&s.first_name, &s.last_name),
+        };
+        format!("{first} {last}")
+    }
+}
+
+/// A record ready to insert, with notes about anything adjusted.
+pub struct Entry {
     pub line: usize,
-    pub family: Family,
+    pub record: Record,
     pub warnings: Vec<String>,
 }
 
@@ -59,17 +52,17 @@ pub struct Problem {
 
 #[derive(Default)]
 pub struct Parsed {
-    pub households: Vec<Household>,
+    pub entries: Vec<Entry>,
     pub problems: Vec<Problem>,
 }
 
-/// Parses an Alpha 5 Members export.
+/// Parses an Alpha 5 export of the given format.
 ///
 /// # Errors
 ///
-/// Returns an error if the file isn't a Members export (no header row or a
-/// required column is missing) or can't be read as CSV at all.
-pub fn parse(bytes: &[u8]) -> Result<Parsed, String> {
+/// Returns an error if the file can't be read as CSV, lacks a column the
+/// format requires, or looks like a different format.
+pub fn parse(bytes: &[u8], format: ImportFormat) -> Result<Parsed, String> {
     let text = decode(bytes);
     let mut reader = csv::ReaderBuilder::new()
         .has_headers(true)
@@ -80,10 +73,12 @@ pub fn parse(bytes: &[u8]) -> Result<Parsed, String> {
         reader
             .headers()
             .map_err(|e| format!("Couldn't read the header row: {e}"))?,
-    )?;
+    );
+    columns.check_format(format)?;
 
     let mut parsed = Parsed::default();
     let mut seen_ids: HashSet<String> = HashSet::new();
+    let (noun, _) = format.noun();
 
     for result in reader.records() {
         let record = match result {
@@ -108,20 +103,25 @@ pub fn parse(bytes: &[u8]) -> Result<Parsed, String> {
             record: &record,
             columns: &columns,
         };
-        match convert(&row) {
-            Ok((family, warnings)) => {
-                if seen_ids.insert(family.family_id.clone()) {
-                    parsed.households.push(Household {
+        let converted = match format {
+            ImportFormat::Members => convert_member(&row),
+            ImportFormat::Spouses => convert_spouse(&row),
+        };
+        match converted {
+            Ok((record, warnings)) => {
+                if seen_ids.insert(record.family_id().to_string()) {
+                    parsed.entries.push(Entry {
                         line,
-                        family,
+                        record,
                         warnings,
                     });
                 } else {
                     parsed.problems.push(Problem {
                         line,
                         message: format!(
-                            "Family ID {} appears more than once in the file; only the first is imported.",
-                            family.family_id
+                            "Family ID {} appears more than once in the file; \
+                             a family has one {noun}, so only the first is imported.",
+                            record.family_id()
                         ),
                     });
                 }
@@ -183,32 +183,71 @@ fn line_at(text: &str, byte: u64) -> usize {
         .saturating_add(1)
 }
 
-/// Where each known column is in this file.
-struct Columns(HashMap<&'static str, usize>);
+/// Where each column is in this file, by upper-cased header name.
+struct Columns(HashMap<String, usize>);
 
 impl Columns {
-    fn from_headers(headers: &csv::StringRecord) -> Result<Self, String> {
+    fn from_headers(headers: &csv::StringRecord) -> Self {
         let mut map = HashMap::new();
         for (index, header) in headers.iter().enumerate() {
             let header = header.trim().to_ascii_uppercase();
-            if let Some(&known) = KNOWN.iter().find(|k| **k == header) {
-                map.entry(known).or_insert(index);
+            if !header.is_empty() {
+                map.entry(header).or_insert(index);
             }
         }
+        Self(map)
+    }
 
-        let missing: Vec<&str> = REQUIRED
+    fn has(&self, column: &str) -> bool {
+        self.0.contains_key(column)
+    }
+
+    /// Rejects a file that lacks the format's required columns, or that
+    /// looks like a different format.
+    fn check_format(&self, format: ImportFormat) -> Result<(), String> {
+        let missing: Vec<&str> = format
+            .required_columns()
             .iter()
             .copied()
-            .filter(|c| !map.contains_key(c))
+            .filter(|c| !self.has(c))
             .collect();
         if !missing.is_empty() {
             return Err(format!(
-                "This doesn't look like an Alpha 5 Members export: the header row has no {} column. \
-                 Export the Members table with field names in the first row.",
+                "This doesn't look like an Alpha 5 {} export: the header row has no {} column. \
+                 Export the table with field names in the first row.",
+                format.label(),
                 missing.join(", ")
             ));
         }
-        Ok(Self(map))
+
+        for other in ImportFormat::ALL.iter().filter(|o| **o != format) {
+            let found: Vec<&str> = other
+                .distinctive_columns()
+                .iter()
+                .copied()
+                .filter(|c| self.has(c))
+                .collect();
+            if found.len() >= 2 {
+                return Err(format!(
+                    "This looks like a {other} export, not {chosen}: it has {} columns. \
+                     Choose {other} as the format, or pick the {chosen} file.",
+                    found.join(", "),
+                    other = other.label(),
+                    chosen = format.label(),
+                ));
+            }
+        }
+
+        let own = format.distinctive_columns();
+        if !own.is_empty() && !own.iter().any(|c| self.has(c)) {
+            return Err(format!(
+                "This doesn't look like a {} export: it has none of the {} columns. \
+                 Check which Alpha 5 table it came from and choose that format.",
+                format.label(),
+                own.join(", ")
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -232,9 +271,8 @@ impl Row<'_> {
 // Converting one row
 // ─────────────────────────────────────────────────────────────
 
-fn convert(row: &Row) -> Result<(Family, Vec<String>), String> {
-    let mut warnings = Vec::new();
-
+/// Family ID and names, which every format needs.
+fn identity(row: &Row) -> Result<(String, String, String), String> {
     let family_id = family_id(row.get("FAMILY_ID"))?;
     let first_name = row.get("FIRST_NAME").to_string();
     let last_name = row.get("LAST_NAME").to_string();
@@ -244,20 +282,59 @@ fn convert(row: &Row) -> Result<(Family, Vec<String>), String> {
             if first_name.is_empty() { "first name" } else { "last name" }
         ));
     }
+    Ok((family_id, first_name, last_name))
+}
 
-    let is_member = flag(row, "MBR", &mut warnings);
-    let active = flag(row, "ACTIVE", &mut warnings);
-    let inactive = flag(row, "INACTIVE", &mut warnings);
+/// Email and bulletin flag, warning if on the list with no address.
+fn email_and_bulletin(row: &Row, warnings: &mut Vec<String>) -> (String, bool) {
+    let email_address = email(row.get("EMAIL_ADDRESS"), warnings);
+    let on_list = flag(row, "EMAIL_BULLETIN", warnings);
+    if on_list && email_address.is_empty() {
+        warnings.push("On the bulletin email list but has no email address.".to_string());
+    }
+    (email_address, on_list)
+}
+
+/// Active unless `ACTIVE` is false or an `INACTIVE` column says otherwise.
+fn active(row: &Row, warnings: &mut Vec<String>) -> bool {
+    let active = flag(row, "ACTIVE", warnings);
+    let inactive = flag(row, "INACTIVE", warnings);
     if active && inactive {
         warnings.push("Marked both Active and Inactive; imported as not active.".to_string());
     }
+    active && !inactive
+}
 
+fn convert_spouse(row: &Row) -> Result<(Record, Vec<String>), String> {
+    let mut warnings = Vec::new();
+    let (family_id, first_name, last_name) = identity(row)?;
+    let is_member = flag(row, "MBR", &mut warnings);
+    let is_active = active(row, &mut warnings);
+    let (email_address, on_bulletin_email_list) = email_and_bulletin(row, &mut warnings);
+
+    let spouse = Spouse {
+        family_id,
+        first_name,
+        last_name,
+        date_of_birth: date_of_birth(row, &mut warnings),
+        is_member,
+        is_active,
+        cell_phone: phone("Cell phone", row.get("CELL"), &mut warnings),
+        work_phone: phone("Work phone", row.get("WORK_PHONE"), &mut warnings),
+        email_address,
+        on_bulletin_email_list,
+    };
+    Ok((Record::Spouse(spouse), warnings))
+}
+
+fn convert_member(row: &Row) -> Result<(Record, Vec<String>), String> {
+    let mut warnings = Vec::new();
+    let (family_id, first_name, last_name) = identity(row)?;
+
+    let is_member = flag(row, "MBR", &mut warnings);
+    let is_active = active(row, &mut warnings);
     let (anniversary_month, anniversary_day) = anniversary(row, &mut warnings);
-    let email_address = email(row.get("EMAIL_ADDRESS"), &mut warnings);
-    let on_bulletin_email_list = flag(row, "EMAIL_BULLETIN", &mut warnings);
-    if on_bulletin_email_list && email_address.is_empty() {
-        warnings.push("On the bulletin email list but has no email address.".to_string());
-    }
+    let (email_address, on_bulletin_email_list) = email_and_bulletin(row, &mut warnings);
 
     let family = Family {
         family_id,
@@ -265,7 +342,7 @@ fn convert(row: &Row) -> Result<(Family, Vec<String>), String> {
         first_name,
         last_name,
         is_member,
-        is_active: active && !inactive,
+        is_active,
         date_of_birth: date_of_birth(row, &mut warnings),
         anniversary_month,
         anniversary_day,
@@ -279,7 +356,7 @@ fn convert(row: &Row) -> Result<(Family, Vec<String>), String> {
         email_address,
         on_bulletin_email_list,
     };
-    Ok((family, warnings))
+    Ok((Record::Household(family), warnings))
 }
 
 /// Eusebius family IDs are four digits, zero-padded ("0478").
@@ -503,6 +580,20 @@ fn email(raw: &str, warnings: &mut Vec<String>) -> String {
 mod tests {
     use super::*;
 
+    fn household(entry: &Entry) -> &Family {
+        match &entry.record {
+            Record::Household(f) => f,
+            Record::Spouse(_) => panic!("expected a household"),
+        }
+    }
+
+    fn spouse(entry: &Entry) -> &Spouse {
+        match &entry.record {
+            Record::Spouse(s) => s,
+            Record::Household(_) => panic!("expected a spouse"),
+        }
+    }
+
     /// The example export, exactly as Alpha 5 wrote it.
     const EXAMPLE: &str = "FAMILY_ID,RT,TITLE,LAST_NAME,FIRST_NAME,MBR,ACTIVE,DOB,BIRTH_MONTH,BIRTH_MONTH_NBR,BIRTH_DAY,ANN_MONTH,ANN_MONTH_NBR,ANN_DAY,HOME_PHONE,CELL,WORK_PHONE,ADDRESS,CITY,STATE,ZIP,EMAIL_ADDRESS,EMAIL_BULLETIN,INACTIVE,\r\n\
 0478,000,M/M,Rivera,Grace,T,T,03/01/2000,Mar,3,1,Oct,10,9,,9315550101,,100 Example Road,Springfield,TN,37000,grace@example.com,T,F,\r\n\
@@ -516,19 +607,19 @@ mod tests {
             .chain(rows.iter().copied())
             .collect::<Vec<_>>()
             .join("\n");
-        parse(text.as_bytes()).expect("parses")
+        parse(text.as_bytes(), ImportFormat::Members).expect("parses")
     }
 
     #[test]
     fn imports_the_example_file() {
-        let parsed = parse(EXAMPLE.as_bytes()).expect("parses");
+        let parsed = parse(EXAMPLE.as_bytes(), ImportFormat::Members).expect("parses");
         assert!(parsed.problems.is_empty(), "{:?}", parsed.problems);
-        assert_eq!(parsed.households.len(), 2);
+        assert_eq!(parsed.entries.len(), 2);
 
-        let cameron = parsed.households.first().expect("first row");
+        let cameron = parsed.entries.first().expect("first row");
         assert_eq!(cameron.line, 2);
         assert!(cameron.warnings.is_empty(), "{:?}", cameron.warnings);
-        let f = &cameron.family;
+        let f = household(cameron);
         assert_eq!(f.family_id, "0478");
         assert_eq!(f.mail_route, "000");
         assert_eq!((f.first_name.as_str(), f.last_name.as_str()), ("Grace", "Rivera"));
@@ -542,8 +633,8 @@ mod tests {
         assert_eq!(f.email_address, "grace@example.com");
         assert!(f.on_bulletin_email_list);
 
-        let adam = parsed.households.get(1).expect("second row");
-        let f = &adam.family;
+        let adam = parsed.entries.get(1).expect("second row");
+        let f = household(adam);
         assert_eq!(f.family_id, "0209");
         assert_eq!(f.date_of_birth, "");
         assert_eq!((f.anniversary_month.as_str(), f.anniversary_day.as_str()), ("Aug", "14"));
@@ -559,7 +650,7 @@ mod tests {
 
     #[test]
     fn rejects_files_that_are_not_member_exports() {
-        let Err(err) = parse(b"ID,NAME\n1,Bob\n") else {
+        let Err(err) = parse(b"ID,NAME\n1,Bob\n", ImportFormat::Members) else {
             panic!("a file without member columns should be rejected");
         };
         assert!(err.contains("FAMILY_ID, LAST_NAME, FIRST_NAME"), "{err}");
@@ -567,9 +658,10 @@ mod tests {
 
     #[test]
     fn columns_can_be_in_any_order_and_any_case() {
-        let parsed = parse(b"first_name, Last_Name ,family_id\nAnn,Lee,12\n").expect("parses");
-        let f = &parsed.households.first().expect("row").family;
+        let parsed = parse(b"first_name, Last_Name ,family_id,rt\nAnn,Lee,12,5\n", ImportFormat::Members).expect("parses");
+        let f = household(parsed.entries.first().expect("row"));
         assert_eq!((f.family_id.as_str(), f.first_name.as_str(), f.last_name.as_str()), ("0012", "Ann", "Lee"));
+        assert_eq!(f.mail_route, "005");
     }
 
     #[test]
@@ -581,7 +673,7 @@ mod tests {
             "12345,000,,Big,Dan,T,T,,,,,,,,,,,,,,,,,,",
             "0001,000,,Twice,Ann,T,T,,,,,,,,,,,,,,,,,,",
         ]);
-        assert_eq!(parsed.households.len(), 1);
+        assert_eq!(parsed.entries.len(), 1);
         let lines: Vec<usize> = parsed.problems.iter().map(|p| p.line).collect();
         assert_eq!(lines, [3, 4, 5, 6]);
         assert!(parsed.problems.iter().any(|p| p.message.contains("more than once")));
@@ -592,8 +684,8 @@ mod tests {
         let parsed = parse_rows(&[
             "0003,001,,\"O'Neil, Jr.\",Pat,F,F,1/5/1961,,,,6,,3,931-555-0100,,,\"12 Elm St, Apt 2\",Pulaski,tn,38478-1234,pat@example.org,T,T,",
         ]);
-        let household = parsed.households.first().expect("row");
-        let f = &household.family;
+        let entry = parsed.entries.first().expect("row");
+        let f = household(entry);
         assert_eq!(f.last_name, "O'Neil, Jr.");
         assert_eq!(f.mail_route, "001");
         assert_eq!(f.address, "12 Elm St, Apt 2");
@@ -602,7 +694,7 @@ mod tests {
         assert_eq!(f.home_phone, "(931) 555-0100");
         assert_eq!((f.state.as_str(), f.zip.as_str()), ("TN", "38478"));
         assert!(!f.is_member && !f.is_active);
-        assert!(household.warnings.is_empty(), "{:?}", household.warnings);
+        assert!(entry.warnings.is_empty(), "{:?}", entry.warnings);
     }
 
     #[test]
@@ -610,8 +702,8 @@ mod tests {
         let parsed = parse_rows(&[
             "0004,,,Kay,Lou,X,T,13/45/1990,,,,Smarch,,40,555-0100,,,,,Tenn,2134,not-an-email,T,T,",
         ]);
-        let household = parsed.households.first().expect("row");
-        let f = &household.family;
+        let entry = parsed.entries.first().expect("row");
+        let f = household(entry);
         assert_eq!(f.mail_route, "000");
         assert!(!f.is_member);
         assert!(!f.is_active, "Active + Inactive imports as not active");
@@ -621,7 +713,7 @@ mod tests {
         assert_eq!(f.zip, "02134");
         assert_eq!(f.email_address, "not-an-email");
 
-        let w = household.warnings.join("\n");
+        let w = entry.warnings.join("\n");
         for expected in [
             "No mail route",
             "MBR is \u{201c}X\u{201d}",
@@ -641,9 +733,9 @@ mod tests {
     #[test]
     fn line_numbers_match_the_file_for_both_line_endings() {
         for ending in ["\n", "\r\n"] {
-            let text = ["H,FAMILY_ID,LAST_NAME,FIRST_NAME", "x,1,A,B", "", "x,,C,D"].join(ending);
-            let parsed = parse(text.as_bytes()).expect("parses");
-            assert_eq!(parsed.households.first().map(|h| h.line), Some(2), "{ending:?}");
+            let text = ["H,FAMILY_ID,LAST_NAME,FIRST_NAME,RT", "x,1,A,B,1", "", "x,,C,D,1"].join(ending);
+            let parsed = parse(text.as_bytes(), ImportFormat::Members).expect("parses");
+            assert_eq!(parsed.entries.first().map(|h| h.line), Some(2), "{ending:?}");
             assert_eq!(parsed.problems.first().map(|p| p.line), Some(4), "{ending:?}");
         }
     }
@@ -659,8 +751,81 @@ mod tests {
     fn windows_1252_names_are_decoded() {
         let mut bytes = HEADER.as_bytes().to_vec();
         bytes.extend_from_slice(b"\n0005,000,,Mu\xF1oz,Jos\xE9,T,T,,,,,,,,,,,,,,,,,,\n");
-        let parsed = parse(&bytes).expect("parses");
-        let f = &parsed.households.first().expect("row").family;
+        let parsed = parse(&bytes, ImportFormat::Members).expect("parses");
+        let f = household(parsed.entries.first().expect("row"));
         assert_eq!((f.first_name.as_str(), f.last_name.as_str()), ("José", "Muñoz"));
+    }
+
+    const SPOUSE_HEADER: &str = "FAMILY_ID,LAST_NAME,FIRST_NAME,MBR,ACTIVE,DOB,BIRTH_MONTH,BIRTH_MONTH_NBR,BIRTH_DAY,CELL,WORK_PHONE,EMAIL_ADDRESS,EMAIL_BULLETIN,";
+
+    fn parse_spouses(rows: &[&str]) -> Result<Parsed, String> {
+        let text = std::iter::once(SPOUSE_HEADER)
+            .chain(rows.iter().copied())
+            .collect::<Vec<_>>()
+            .join("\r\n");
+        parse(text.as_bytes(), ImportFormat::Spouses)
+    }
+
+    #[test]
+    fn imports_spouses() {
+        let parsed = parse_spouses(&[
+            "0478,Rivera,Ruth,T,T,05/12/2001,May,5,12,9315550404,,ruth@example.com,T,",
+            "209,Turner,Ada,T,F, ,Sep,9,3,,9315550505,,F,",
+            "",
+        ])
+        .expect("parses");
+        assert!(parsed.problems.is_empty(), "{:?}", parsed.problems);
+
+        let ruth = parsed.entries.first().expect("first spouse");
+        assert_eq!(ruth.line, 2);
+        assert!(ruth.warnings.is_empty(), "{:?}", ruth.warnings);
+        let s = spouse(ruth);
+        assert_eq!(s.family_id, "0478");
+        assert_eq!((s.first_name.as_str(), s.last_name.as_str()), ("Ruth", "Rivera"));
+        assert!(s.is_member && s.is_active);
+        assert_eq!(s.date_of_birth, "2001-05-12");
+        assert_eq!(s.cell_phone, "(931) 555-0404");
+        assert_eq!(s.email_address, "ruth@example.com");
+        assert!(s.on_bulletin_email_list);
+
+        let ada = parsed.entries.get(1).expect("second spouse");
+        let s = spouse(ada);
+        assert_eq!(s.family_id, "0209");
+        assert!(!s.is_active);
+        assert_eq!(s.work_phone, "(931) 555-0505");
+        assert_eq!(
+            ada.warnings,
+            ["Birthday September 3 has no year, and Eusebius needs a full date of birth; add the year after importing."]
+        );
+    }
+
+    #[test]
+    fn a_family_has_one_spouse() {
+        let parsed = parse_spouses(&[
+            "0001,Lane,Amy,T,T,,,,,,,,,",
+            "0001,Lane,Bea,T,T,,,,,,,,,",
+        ])
+        .expect("parses");
+        assert_eq!(parsed.entries.len(), 1);
+        let problem = parsed.problems.first().expect("duplicate reported");
+        assert_eq!(problem.line, 3);
+        assert!(problem.message.contains("one spouse"), "{}", problem.message);
+    }
+
+    #[test]
+    fn the_wrong_format_is_caught_before_anything_is_imported() {
+        // A Members file chosen as Spouses would turn every head of
+        // household into a spouse.
+        let Err(err) = parse(EXAMPLE.as_bytes(), ImportFormat::Spouses) else {
+            panic!("a Members file must not be read as Spouses");
+        };
+        assert!(err.contains("looks like a Members export"), "{err}");
+        assert!(err.contains("RT, ADDRESS"), "{err}");
+
+        // And a Spouses file chosen as Members.
+        let Err(err) = parse(SPOUSE_HEADER.as_bytes(), ImportFormat::Members) else {
+            panic!("a Spouses file must not be read as Members");
+        };
+        assert!(err.contains("doesn't look like a Members export"), "{err}");
     }
 }

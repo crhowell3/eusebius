@@ -1,4 +1,5 @@
-//! Import tab: choose an Alpha 5 Members export, review, then import.
+//! Import tab: choose which Alpha 5 table a file came from, pick the file,
+//! review, then import.
 //!
 //! All reading and writing happens in the backend
 //! (`preview_alpha5_import`, `run_alpha5_import`); nothing is written until
@@ -11,11 +12,12 @@ use wasm_bindgen_futures::spawn_local;
 use yew::prelude::*;
 
 use crate::utils::invoke;
-use models::{ImportPreview, ImportStatus, ImportSummary};
+use models::{ImportFormat, ImportPreview, ImportStatus, ImportSummary};
 
 #[derive(Serialize)]
-struct PathArgs {
+struct ImportArgs {
     path: String,
+    format: ImportFormat,
 }
 
 fn error_text(e: &JsValue) -> String {
@@ -29,16 +31,16 @@ async fn pick_file() -> Result<Option<String>, String> {
     from_value::<Option<String>>(value).map_err(|e| e.to_string())
 }
 
-async fn load_preview(path: String) -> Result<ImportPreview, String> {
-    let args = to_value(&PathArgs { path }).map_err(|e| e.to_string())?;
+async fn load_preview(path: String, format: ImportFormat) -> Result<ImportPreview, String> {
+    let args = to_value(&ImportArgs { path, format }).map_err(|e| e.to_string())?;
     let value = invoke("preview_alpha5_import", args)
         .await
         .map_err(|e| error_text(&e))?;
     from_value::<ImportPreview>(value).map_err(|e| e.to_string())
 }
 
-async fn run_import(path: String) -> Result<ImportSummary, String> {
-    let args = to_value(&PathArgs { path }).map_err(|e| e.to_string())?;
+async fn run_import(path: String, format: ImportFormat) -> Result<ImportSummary, String> {
+    let args = to_value(&ImportArgs { path, format }).map_err(|e| e.to_string())?;
     let value = invoke("run_alpha5_import", args)
         .await
         .map_err(|e| error_text(&e))?;
@@ -54,37 +56,80 @@ enum Status {
     Failed(String),
 }
 
-fn plural(n: usize, one: &str, many: &str) -> String {
+fn plural(n: usize, (one, many): (&str, &str)) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
 
 fn summary_text(s: &ImportSummary) -> String {
-    let mut parts = vec![format!(
-        "Imported {}.",
-        plural(s.imported, "household", "households")
-    )];
+    let noun = s.format.noun();
+    let mut parts = vec![format!("Imported {}.", plural(s.imported, noun))];
     if s.skipped_existing > 0 {
         parts.push(format!(
             "Skipped {} already in Eusebius.",
-            plural(s.skipped_existing, "household", "households")
+            plural(s.skipped_existing, noun)
+        ));
+    }
+    if s.skipped_no_household > 0 {
+        parts.push(format!(
+            "Skipped {} whose household isn't in Eusebius.",
+            plural(s.skipped_no_household, noun)
         ));
     }
     if s.skipped_problems > 0 {
         parts.push(format!(
             "{} couldn't be imported.",
-            plural(s.skipped_problems, "line", "lines")
+            plural(s.skipped_problems, ("line", "lines"))
         ));
     }
     parts.push(format!("A backup was saved first ({}).", s.backup_file));
     parts.join(" ")
 }
 
+fn status_badge(status: ImportStatus) -> Html {
+    match status {
+        ImportStatus::New => html! { <span class="family-badge family-badge--yes">{ "New" }</span> },
+        ImportStatus::AlreadyExists => {
+            html! { <span class="family-badge family-badge--no">{ "Already in Eusebius" }</span> }
+        }
+        ImportStatus::NoHousehold => {
+            html! { <span class="children-badge children-badge--unsaved">{ "No household" }</span> }
+        }
+    }
+}
+
+/// Reads `path` as `format` into the preview, reporting errors in `status`.
+fn refresh(
+    path: String,
+    format: ImportFormat,
+    preview: UseStateHandle<Option<ImportPreview>>,
+    status: UseStateHandle<Status>,
+) {
+    status.set(Status::Reading);
+    spawn_local(async move {
+        match load_preview(path, format).await {
+            Ok(p) => {
+                preview.set(Some(p));
+                status.set(Status::Idle);
+            }
+            Err(e) => {
+                preview.set(None);
+                status.set(Status::Failed(e));
+            }
+        }
+    });
+}
+
 #[function_component(ImportTab)]
 #[allow(clippy::too_many_lines)]
 pub fn import_tab() -> Html {
+    let format = use_state(ImportFormat::default);
     let path = use_state(|| None::<String>);
     let preview = use_state(|| None::<ImportPreview>);
     let status = use_state(|| Status::Idle);
+
+    let fmt = *format;
+    let noun = fmt.noun();
+    let busy = matches!(*status, Status::Reading | Status::Importing);
 
     let on_choose = {
         let path = path.clone();
@@ -95,28 +140,20 @@ pub fn import_tab() -> Html {
             let preview = preview.clone();
             let status = status.clone();
             spawn_local(async move {
-                let chosen = match pick_file().await {
-                    Ok(Some(chosen)) => chosen,
-                    Ok(None) => return,
-                    Err(e) => return status.set(Status::Failed(e)),
-                };
-                status.set(Status::Reading);
-                path.set(Some(chosen.clone()));
-                match load_preview(chosen).await {
-                    Ok(p) => {
-                        preview.set(Some(p));
-                        status.set(Status::Idle);
+                match pick_file().await {
+                    Ok(Some(chosen)) => {
+                        path.set(Some(chosen.clone()));
+                        refresh(chosen, fmt, preview, status);
                     }
-                    Err(e) => {
-                        preview.set(None);
-                        status.set(Status::Failed(e));
-                    }
+                    Ok(None) => {}
+                    Err(e) => status.set(Status::Failed(e)),
                 }
             });
         })
     };
 
     let on_import = {
+        let path = path.clone();
         let preview = preview.clone();
         let status = status.clone();
         Callback::from(move |_: MouseEvent| {
@@ -125,10 +162,10 @@ pub fn import_tab() -> Html {
             let status = status.clone();
             status.set(Status::Importing);
             spawn_local(async move {
-                match run_import(file.clone()).await {
+                match run_import(file.clone(), fmt).await {
                     Ok(summary) => {
-                        // Refresh so imported households now show as in Eusebius.
-                        if let Ok(p) = load_preview(file).await {
+                        // Refresh so imported records now show as in Eusebius.
+                        if let Ok(p) = load_preview(file, fmt).await {
                             preview.set(Some(p));
                         }
                         status.set(Status::Imported(summary));
@@ -139,16 +176,47 @@ pub fn import_tab() -> Html {
         })
     };
 
-    let busy = matches!(*status, Status::Reading | Status::Importing);
+    // Switching format re-reads the chosen file as the new format.
+    let format_picker = ImportFormat::ALL
+        .iter()
+        .map(|&option| {
+            let format = format.clone();
+            let path = path.clone();
+            let preview = preview.clone();
+            let status = status.clone();
+            let active = option == fmt;
+            html! {
+                <button
+                    type="button"
+                    class={ classes!("theme-option", active.then_some("theme-option--active")) }
+                    aria-pressed={ active.to_string() }
+                    disabled={ busy }
+                    onclick={ Callback::from(move |_: MouseEvent| {
+                        if *format == option {
+                            return;
+                        }
+                        format.set(option);
+                        match (*path).clone() {
+                            Some(file) => refresh(file, option, preview.clone(), status.clone()),
+                            None => status.set(Status::Idle),
+                        }
+                    }) }
+                >
+                    { option.label() }
+                </button>
+            }
+        })
+        .collect::<Html>();
+
     let new_count = preview.as_ref().map_or(0, ImportPreview::new_count);
 
     let banner = match &*status {
         Status::Idle => html! {},
         Status::Reading => html! {
-            <div class="settings-banner" role="status">{ "Reading the file…" }</div>
+            <div class="settings-banner" role="status">{ "Reading the file..." }</div>
         },
         Status::Importing => html! {
-            <div class="settings-banner" role="status">{ "Backing up and importing…" }</div>
+            <div class="settings-banner" role="status">{ "Backing up and importing..." }</div>
         },
         Status::Imported(summary) => html! {
             <div class="settings-banner settings-banner--success" role="status">{ summary_text(summary) }</div>
@@ -161,6 +229,7 @@ pub fn import_tab() -> Html {
     let preview_view = preview.as_ref().map_or_else(
         || html! {},
         |p| {
+            let row_noun = p.format.noun();
             let problems = if p.problems.is_empty() {
                 html! {}
             } else {
@@ -187,20 +256,28 @@ pub fn import_tab() -> Html {
             html! {
                 <>
                     <div class="import-summary" aria-label="What the import will do">
-                        <span class="badge badge-success">{ format!("{new_count} to import") }</span>
+                        <span class="badge badge-success">{ format!("{} to import", p.new_count()) }</span>
                         if p.existing_count() > 0 {
                             <span class="badge badge-default">
                                 { format!("{} already in Eusebius; will be skipped", p.existing_count()) }
                             </span>
                         }
+                        if p.no_household_count() > 0 {
+                            <span class="badge badge-danger">
+                                { format!(
+                                    "{} with no household in Eusebius; import Members first",
+                                    p.no_household_count()
+                                ) }
+                            </span>
+                        }
                         if !p.problems.is_empty() {
                             <span class="badge badge-danger">
-                                { plural(p.problems.len(), "line can't be imported", "lines can't be imported") }
+                                { plural(p.problems.len(), ("line can't be imported", "lines can't be imported")) }
                             </span>
                         }
                         if p.warning_count() > 0 {
                             <span class="badge badge-warning">
-                                { plural(p.warning_count(), "note to review", "notes to review") }
+                                { plural(p.warning_count(), ("note to review", "notes to review")) }
                             </span>
                         }
                     </div>
@@ -210,23 +287,27 @@ pub fn import_tab() -> Html {
                     <section class="works-table-card">
                         <div class="works-table-toolbar">
                             <div class="works-table-toolbar-left">
-                                <h3 class="works-table-title">{ "Households in the file" }</h3>
+                                <h3 class="works-table-title">
+                                    { format!("{} in the file", capitalize(row_noun.1)) }
+                                </h3>
                                 <span class="works-table-count">{ p.rows.len() }</span>
                             </div>
                         </div>
                         <div class="works-table-body import-table-body">
                             if p.rows.is_empty() {
                                 <div class="works-table-empty works-table-empty--compact">
-                                    <span class="works-table-empty-text">{ "No households found in this file" }</span>
+                                    <span class="works-table-empty-text">
+                                        { format!("No {} found in this file", row_noun.1) }
+                                    </span>
                                 </div>
                             } else {
                                 <table class="works-table">
                                     <colgroup>
                                         <col style="width: 64px" />
                                         <col style="width: 90px" />
-                                        <col style="width: 22%" />
-                                        <col style="width: 16%" />
-                                        <col style="width: 150px" />
+                                        <col style="width: 20%" />
+                                        <col style="width: 18%" />
+                                        <col style="width: 160px" />
                                         <col />
                                     </colgroup>
                                     <thead>
@@ -234,7 +315,7 @@ pub fn import_tab() -> Html {
                                             <th class="works-table-th">{ "Line" }</th>
                                             <th class="works-table-th">{ "Family #" }</th>
                                             <th class="works-table-th">{ "Name" }</th>
-                                            <th class="works-table-th">{ "City" }</th>
+                                            <th class="works-table-th">{ p.format.detail_label() }</th>
                                             <th class="works-table-th">{ "Status" }</th>
                                             <th class="works-table-th">{ "Notes" }</th>
                                         </tr>
@@ -247,14 +328,8 @@ pub fn import_tab() -> Html {
                                                     <span class="works-table-code-badge">{ &row.family_id }</span>
                                                 </td>
                                                 <td class="works-table-td">{ &row.name }</td>
-                                                <td class="works-table-td">{ &row.city }</td>
-                                                <td class="works-table-td">
-                                                    if row.status == ImportStatus::New {
-                                                        <span class="family-badge family-badge--yes">{ "New" }</span>
-                                                    } else {
-                                                        <span class="family-badge family-badge--no">{ "Already in Eusebius" }</span>
-                                                    }
-                                                </td>
+                                                <td class="works-table-td">{ &row.detail }</td>
+                                                <td class="works-table-td">{ status_badge(row.status) }</td>
                                                 <td class="works-table-td import-notes">
                                                     { for row.warnings.iter().map(|w| html! { <div>{ w }</div> }) }
                                                 </td>
@@ -277,7 +352,8 @@ pub fn import_tab() -> Html {
                     <div>
                         <h2 class="backup-title">{ "Import from Alpha 5" }</h2>
                         <p class="backup-subtitle">
-                            { "Choose a Members export (.asc). You'll see what will be imported before anything changes." }
+                            { "Choose which table the export came from, then pick the .asc file. \
+                               You'll see what will be imported before anything changes." }
                         </p>
                         if let Some(p) = &*preview {
                             <p class="import-file">{ "File: " }<strong>{ &p.file_name }</strong></p>
@@ -296,12 +372,32 @@ pub fn import_tab() -> Html {
                                 { if matches!(*status, Status::Importing) {
                                     "Importing...".to_string()
                                 } else {
-                                    format!("Import {}", plural(new_count, "household", "households"))
+                                    format!("Import {}", plural(new_count, noun))
                                 } }
                             </button>
                         }
                     </div>
                 </div>
+
+                <div class="settings-rows import-format">
+                    <div class="settings-row">
+                        <div class="settings-row-label">
+                            <span class="settings-label" id="import-format-label">{ "Data format" }</span>
+                            <span class="settings-description">
+                                { format!("{} Goes into the {} table.", fmt.description(), fmt.table()) }
+                            </span>
+                        </div>
+                        <div class="settings-row-control">
+                            <div class="settings-theme-picker" role="group" aria-labelledby="import-format-label">
+                                { format_picker }
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <p class="import-fineprint">
+                    { "Expected columns: " }
+                    <code class="import-columns">{ fmt.columns().join(", ") }</code>
+                </p>
                 if preview.is_some() {
                     <p class="import-fineprint">
                         { "A backup is made before importing" }
@@ -313,4 +409,11 @@ pub fn import_tab() -> Html {
             { preview_view }
         </div>
     }
+}
+
+fn capitalize(word: &str) -> String {
+    let mut chars = word.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(chars).collect()
+    })
 }

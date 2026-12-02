@@ -2236,3 +2236,19 @@ kbd {
 .import-root .works-table-card {
     min-height: 0;
 }
+.import-format {
+    border-top: 1px solid var(--border-subtle);
+}
+.import-format .settings-row {
+    padding-inline: var(--space-6);
+}
+.import-columns {
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    color: var(--text-primary);
+    overflow-wrap: anywhere;
+}
+.import-fineprint + .import-fineprint {
+    border-top: 0;
+    padding-top: 0;
+}
