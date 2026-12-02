@@ -10,9 +10,7 @@ use web_sys::{HtmlInputElement, HtmlSelectElement};
 use yew::prelude::*;
 
 use crate::utils::{fetch_records, invoke};
-use models::{
-    Category, MONTH_NAMES, PeopleFilter, PrintOutcome, ReportKind, ReportRequest, Work,
-};
+use models::{Category, MONTH_NAMES, PeopleFilter, PrintOutcome, ReportKind, ReportRequest, Work};
 
 // ─────────────────────────────────────────────────────────────
 // Editing a request. Each setter only touches reports that have that
@@ -20,8 +18,7 @@ use models::{
 // ─────────────────────────────────────────────────────────────
 
 const fn set_month(req: &mut ReportRequest, value: Option<u32>) {
-    if let ReportRequest::Birthdays { month, .. } | ReportRequest::Anniversaries { month, .. } =
-        req
+    if let ReportRequest::Birthdays { month, .. } | ReportRequest::Anniversaries { month, .. } = req
     {
         *month = value;
     }
@@ -334,7 +331,7 @@ pub fn print_tab() -> Html {
                     min="1800"
                     max="2200"
                     placeholder="All"
-                    value={ year.map(|y| y.to_string()).unwrap_or_default() }
+                    value={ year.map_or_default(|y| y.to_string()) }
                     onchange={ Callback::from(move |e: Event| {
                         let value = input_value(&e).and_then(|v| v.trim().parse::<i32>().ok());
                         edit.emit(Box::new(move |r| set_year(r, value)));
@@ -344,7 +341,10 @@ pub fn print_tab() -> Html {
         }
     };
 
-    let signup_rows = |category_id: Option<i64>, work_id: Option<i64>, include_empty: bool, blank_lines: u32| {
+    let signup_rows = |category_id: Option<i64>,
+                       work_id: Option<i64>,
+                       include_empty: bool,
+                       blank_lines: u32| {
         let on_category = {
             let edit = edit.clone();
             Callback::from(move |e: Event| {
@@ -431,7 +431,9 @@ pub fn print_tab() -> Html {
             month,
             filter,
             include_children,
-        } => html! { <>{ month_row(month) }{ filter_row(filter) }{ children_row(include_children) }</> },
+        } => {
+            html! { <>{ month_row(month) }{ filter_row(filter) }{ children_row(include_children) }</> }
+        }
         ReportRequest::Anniversaries { month, filter } => {
             html! { <>{ month_row(month) }{ filter_row(filter) }</> }
         }
