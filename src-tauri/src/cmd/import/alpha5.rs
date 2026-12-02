@@ -1,9 +1,14 @@
 //! Reads Alpha 5 exports (`.asc`): comma-separated, a header row, `T`/`F`
-//! booleans, `MM/DD/YYYY` dates. Which table a file came from is chosen by
-//! the user as an [`ImportFormat`]:
+//! booleans, `MM/DD/YYYY` dates. Alpha 5 doesn't quote fields: quotes are
+//! part of the text, and commas inside text were written as two spaces.
+//! Which table a file came from is chosen by the user as an
+//! [`ImportFormat`]:
 //!
 //! - Members: each row is a household, a Eusebius family (head of household).
 //! - Spouses: each row is the spouse of the household with that family ID.
+//! - Children: each row is a child of the household with that family ID.
+//! - Baptisms, Deaths: one record per row.
+//! - Works: `A0` rows are categories, `A1`, `A2`... are work items in them.
 //!
 //! Nothing here touches the database. A row that can't be imported becomes
 //! a [`Problem`]; a value that had to be adjusted or dropped becomes a
@@ -11,19 +16,31 @@
 
 use std::collections::{HashMap, HashSet};
 
-use models::{Family, ImportFormat, MONTH_NAMES, Spouse, month_name};
+use models::{Baptism, Child, Death, Family, ImportFormat, MONTH_NAMES, Spouse, month_name};
 
 /// One row, converted for the table its format fills.
 pub enum Record {
     Household(Family),
     Spouse(Spouse),
+    Child(Child),
+    Baptism(Baptism),
+    Death(Death),
+    /// A Works row whose code ends in 0, e.g. `A0,ADULT EDUCATION`.
+    Category { code: String, letter: String, name: String },
+    /// Any other Works row, e.g. `A1,TEACH BIBLE CLASS`.
+    Work { code: String, letter: String, description: String },
 }
 
 impl Record {
-    pub fn family_id(&self) -> &str {
+    /// Family ID, or work code; empty for a death.
+    pub fn code(&self) -> &str {
         match self {
             Self::Household(f) => &f.family_id,
             Self::Spouse(s) => &s.family_id,
+            Self::Child(c) => &c.family_id,
+            Self::Baptism(b) => &b.family_id,
+            Self::Death(_) => "",
+            Self::Category { code, .. } | Self::Work { code, .. } => code,
         }
     }
 
@@ -31,9 +48,46 @@ impl Record {
         let (first, last) = match self {
             Self::Household(f) => (&f.first_name, &f.last_name),
             Self::Spouse(s) => (&s.first_name, &s.last_name),
+            Self::Child(c) => (&c.first_name, &c.last_name),
+            Self::Baptism(b) => (&b.first_name, &b.last_name),
+            Self::Death(d) => (&d.first_name, &d.last_name),
+            Self::Category { name, .. } => return name.clone(),
+            Self::Work { description, .. } => return description.clone(),
         };
         format!("{first} {last}")
     }
+
+    /// Two rows with the same key are the same record.
+    pub fn key(&self) -> String {
+        match self {
+            Self::Child(c) => child_key(&c.family_id, &c.first_name, &c.last_name),
+            Self::Death(d) => death_key(&d.first_name, &d.last_name, &d.date_of_death),
+            _ => self.code().to_lowercase(),
+        }
+    }
+
+    /// How the record is named in messages.
+    fn describe(&self) -> String {
+        match self {
+            Self::Household(_) | Self::Spouse(_) | Self::Baptism(_) => {
+                format!("Family ID {}", self.code())
+            }
+            Self::Child(c) => format!("{} in family {}", self.name(), c.family_id),
+            Self::Death(d) if d.date_of_death.is_empty() => self.name(),
+            Self::Death(d) => format!("{} ({})", self.name(), d.date_of_death),
+            Self::Category { code, .. } | Self::Work { code, .. } => format!("Work code {code}"),
+        }
+    }
+}
+
+/// Identifies a child: same family and name (ignoring case).
+pub fn child_key(family_id: &str, first: &str, last: &str) -> String {
+    format!("{family_id}|{}|{}", first.trim(), last.trim()).to_lowercase()
+}
+
+/// Identifies a death: same name and date (ignoring case).
+pub fn death_key(first: &str, last: &str, date: &str) -> String {
+    format!("{}|{}|{date}", first.trim(), last.trim()).to_lowercase()
 }
 
 /// A record ready to insert, with notes about anything adjusted.
@@ -67,6 +121,8 @@ pub fn parse(bytes: &[u8], format: ImportFormat) -> Result<Parsed, String> {
     let mut reader = csv::ReaderBuilder::new()
         .has_headers(true)
         .flexible(true)
+        // Alpha 5 never quotes; `"TINY TOES" MINISTRY` keeps its quotes.
+        .quoting(false)
         .from_reader(text.as_bytes());
 
     let columns = Columns::from_headers(
@@ -77,8 +133,7 @@ pub fn parse(bytes: &[u8], format: ImportFormat) -> Result<Parsed, String> {
     columns.check_format(format)?;
 
     let mut parsed = Parsed::default();
-    let mut seen_ids: HashSet<String> = HashSet::new();
-    let (noun, _) = format.noun();
+    let mut seen: HashSet<String> = HashSet::new();
 
     for result in reader.records() {
         let record = match result {
@@ -106,10 +161,14 @@ pub fn parse(bytes: &[u8], format: ImportFormat) -> Result<Parsed, String> {
         let converted = match format {
             ImportFormat::Members => convert_member(&row),
             ImportFormat::Spouses => convert_spouse(&row),
+            ImportFormat::Children => convert_child(&row),
+            ImportFormat::Baptisms => convert_baptism(&row),
+            ImportFormat::Deaths => convert_death(&row),
+            ImportFormat::Works => convert_work(&row),
         };
         match converted {
             Ok((record, warnings)) => {
-                if seen_ids.insert(record.family_id().to_string()) {
+                if seen.insert(record.key()) {
                     parsed.entries.push(Entry {
                         line,
                         record,
@@ -119,9 +178,9 @@ pub fn parse(bytes: &[u8], format: ImportFormat) -> Result<Parsed, String> {
                     parsed.problems.push(Problem {
                         line,
                         message: format!(
-                            "Family ID {} appears more than once in the file; \
-                             a family has one {noun}, so only the first is imported.",
-                            record.family_id()
+                            "{} appears more than once in the file; {}, so only the first is imported.",
+                            record.describe(),
+                            format.duplicate_rule()
                         ),
                     });
                 }
@@ -271,18 +330,163 @@ impl Row<'_> {
 // Converting one row
 // ─────────────────────────────────────────────────────────────
 
-/// Family ID and names, which every format needs.
+/// Family ID and names, which every format about people in a household needs.
 fn identity(row: &Row) -> Result<(String, String, String), String> {
     let family_id = family_id(row.get("FAMILY_ID"))?;
+    let (first_name, last_name) = names(row, &format!("Family {family_id}"))?;
+    Ok((family_id, first_name, last_name))
+}
+
+/// First and last name, both required. `who` starts the error message.
+fn names(row: &Row, who: &str) -> Result<(String, String), String> {
     let first_name = row.get("FIRST_NAME").to_string();
     let last_name = row.get("LAST_NAME").to_string();
     if first_name.is_empty() || last_name.is_empty() {
         return Err(format!(
-            "Family {family_id} has no {}; Eusebius needs a first and last name.",
+            "{who} has no {}; Eusebius needs a first and last name.",
             if first_name.is_empty() { "first name" } else { "last name" }
         ));
     }
-    Ok((family_id, first_name, last_name))
+    Ok((first_name, last_name))
+}
+
+fn convert_child(row: &Row) -> Result<(Record, Vec<String>), String> {
+    let mut warnings = Vec::new();
+    let (family_id, first_name, last_name) = identity(row)?;
+    let is_member = flag(row, "MBR", &mut warnings);
+    let is_active = active(row, &mut warnings);
+    let (email_address, on_bulletin_email_list) = email_and_bulletin(row, &mut warnings);
+
+    let child = Child {
+        id: 0,
+        person_id: None,
+        family_id,
+        first_name,
+        last_name,
+        date_of_birth: date_of_birth(row, &mut warnings),
+        is_member,
+        is_active,
+        cell_phone: phone("Cell phone", row.get("CELL"), &mut warnings),
+        work_phone: phone("Work phone", row.get("WORK_PHONE"), &mut warnings),
+        email_address,
+        on_bulletin_email_list,
+    };
+    Ok((Record::Child(child), warnings))
+}
+
+fn convert_baptism(row: &Row) -> Result<(Record, Vec<String>), String> {
+    let mut warnings = Vec::new();
+    let (family_id, first_name, last_name) = identity(row)?;
+
+    let raw = row.get("DATE_BAPTISED");
+    let date_baptized = parse_date(raw).map_or_else(
+        || {
+            warnings.push(if raw.is_empty() {
+                "No baptism date; left blank.".to_string()
+            } else {
+                format!("Baptism date \u{201c}{raw}\u{201d} couldn't be read; left blank.")
+            });
+            String::new()
+        },
+        |(y, m, d)| format!("{y:04}-{m:02}-{d:02}"),
+    );
+
+    let baptism = Baptism {
+        family_id,
+        last_name,
+        first_name,
+        date_baptized,
+        witness: row.get("WITNESS").to_string(),
+        location: row.get("WHERE_BAPTISED").to_string(),
+    };
+    Ok((Record::Baptism(baptism), warnings))
+}
+
+fn convert_death(row: &Row) -> Result<(Record, Vec<String>), String> {
+    let mut warnings = Vec::new();
+    let (first_name, last_name) = names(row, "This death record")?;
+
+    let year_raw = row.get("YEAR_OF_DEATH");
+    let month_raw = row.get("MON_OF_DEATH");
+    let day_raw = row.get("DAY_OF_DEATH");
+    let year = year_raw
+        .parse::<i32>()
+        .ok()
+        .filter(|_| year_raw.len() == 4);
+    let month = month_number(month_raw).or_else(|| month_number(row.get("MONTH_NBR")));
+    let day = day_number(day_raw);
+
+    let date = match (year, month, day) {
+        (Some(y), Some(m), Some(d)) if chrono::NaiveDate::from_ymd_opt(y, m, d).is_some() => {
+            format!("{y:04}-{m:02}-{d:02}")
+        }
+        _ if year_raw.is_empty() && month_raw.is_empty() && day_raw.is_empty() => {
+            warnings.push("No date of death; left blank.".to_string());
+            String::new()
+        }
+        _ => {
+            warnings.push(format!(
+                "Date of death (year \u{201c}{year_raw}\u{201d}, month \u{201c}{month_raw}\u{201d}, \
+                 day \u{201c}{day_raw}\u{201d}) couldn't be read; left blank."
+            ));
+            String::new()
+        }
+    };
+
+    let death = Death {
+        id: 0,
+        first_name,
+        last_name,
+        date_of_death: date,
+    };
+    Ok((Record::Death(death), warnings))
+}
+
+/// `A0` is a category; `A1`, `A12` are work items in category A.
+fn convert_work(row: &Row) -> Result<(Record, Vec<String>), String> {
+    let raw = row.get("WORK_CODE").to_ascii_uppercase();
+    let letter: String = raw.chars().take_while(char::is_ascii_alphabetic).collect();
+    let number = raw.get(letter.len()..).unwrap_or_default();
+    if letter.is_empty() || number.is_empty() || !number.chars().all(|c| c.is_ascii_digit()) {
+        return Err(if raw.is_empty() {
+            "No WORK_CODE; every work item needs one.".to_string()
+        } else {
+            format!(
+                "Work code \u{201c}{raw}\u{201d} isn't letters followed by a number (like A1)."
+            )
+        });
+    }
+
+    let text = restore_commas(row.get("DESCRIPTION"));
+    if text.is_empty() {
+        return Err(format!("Work code {raw} has no description."));
+    }
+
+    let is_category = number.trim_start_matches('0').is_empty();
+    let record = if is_category {
+        Record::Category {
+            code: raw,
+            letter,
+            name: text,
+        }
+    } else {
+        Record::Work {
+            code: raw,
+            letter,
+            description: text,
+        }
+    };
+    Ok((record, Vec::new()))
+}
+
+/// Alpha 5 writes a comma inside text as two spaces
+/// ("DOCTORS  ETC."); this puts the commas back ("DOCTORS, ETC.").
+fn restore_commas(text: &str) -> String {
+    text.split("  ")
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// Email and bulletin flag, warning if on the list with no address.
@@ -445,7 +649,8 @@ fn date_of_birth(row: &Row, warnings: &mut Vec<String>) -> String {
 
     // No DOB, but Alpha 5 may still have the month and day on their own.
     let month = month_number(row.get("BIRTH_MONTH_NBR"))
-        .or_else(|| month_number(row.get("BIRTH_MONTH")));
+        .or_else(|| month_number(row.get("BIRTH_MONTH")))
+        .or_else(|| month_number(row.get("MONTH_NUMBER")));
     let day = day_number(row.get("BIRTH_DAY"));
     if let (Some(m), Some(d)) = (month, day) {
         warnings.push(format!(
@@ -583,14 +788,14 @@ mod tests {
     fn household(entry: &Entry) -> &Family {
         match &entry.record {
             Record::Household(f) => f,
-            Record::Spouse(_) => panic!("expected a household"),
+            _ => panic!("expected a household"),
         }
     }
 
     fn spouse(entry: &Entry) -> &Spouse {
         match &entry.record {
             Record::Spouse(s) => s,
-            Record::Household(_) => panic!("expected a spouse"),
+            _ => panic!("expected a spouse"),
         }
     }
 
@@ -680,15 +885,17 @@ mod tests {
     }
 
     #[test]
-    fn quoted_fields_with_commas_are_kept_whole() {
+    fn quotes_are_text_because_alpha_5_never_quotes() {
         let parsed = parse_rows(&[
-            "0003,001,,\"O'Neil, Jr.\",Pat,F,F,1/5/1961,,,,6,,3,931-555-0100,,,\"12 Elm St, Apt 2\",Pulaski,tn,38478-1234,pat@example.org,T,T,",
+            "0003,001,,O'Neil Jr.,\"Pat\",F,F,1/5/1961,,,,6,,3,931-555-0100,,,12 Elm St  Apt 2,Pulaski,tn,38478-1234,pat@example.org,T,T,",
         ]);
         let entry = parsed.entries.first().expect("row");
         let f = household(entry);
-        assert_eq!(f.last_name, "O'Neil, Jr.");
+        assert_eq!(f.first_name, "\"Pat\"");
+        assert_eq!(f.last_name, "O'Neil Jr.");
         assert_eq!(f.mail_route, "001");
-        assert_eq!(f.address, "12 Elm St, Apt 2");
+        // Addresses are kept as written; only work descriptions get commas back.
+        assert_eq!(f.address, "12 Elm St  Apt 2");
         assert_eq!(f.date_of_birth, "1961-01-05");
         assert_eq!((f.anniversary_month.as_str(), f.anniversary_day.as_str()), ("Jun", "03"));
         assert_eq!(f.home_phone, "(931) 555-0100");
@@ -827,5 +1034,169 @@ mod tests {
             panic!("a Spouses file must not be read as Members");
         };
         assert!(err.contains("doesn't look like a Members export"), "{err}");
+    }
+
+    fn parse_as(format: ImportFormat, lines: &[&str]) -> Result<Parsed, String> {
+        parse(lines.join("\r\n").as_bytes(), format)
+    }
+
+    #[test]
+    fn imports_children_several_per_family() {
+        let parsed = parse_as(ImportFormat::Children, &[
+            "FAMILY_ID,LAST_NAME,FIRST_NAME,GROUP,MBR,ACTIVE,CELL,DOB,BIRTH_MONTH,BIRTH_MONTH_NBR,BIRTH_DAY,EMAIL_ADDRESS,EMAIL_BULLETIN,MONTH_NUMBER,",
+            "0478,Rivera,Anna,K,T,T,,04/02/2015,Apr,4,2,,F,4,",
+            "0478,Rivera,Ben,3,F,T,9315550606, ,Nov,,9,ben@example.com,T,,",
+            "0478,rivera,ANNA,K,T,T,,04/02/2015,Apr,4,2,,F,4,",
+            "",
+        ])
+        .expect("parses");
+
+        assert_eq!(parsed.entries.len(), 2);
+        let Record::Child(anna) = &parsed.entries.first().expect("anna").record else {
+            panic!("expected a child");
+        };
+        assert_eq!((anna.family_id.as_str(), anna.first_name.as_str()), ("0478", "Anna"));
+        assert_eq!(anna.date_of_birth, "2015-04-02");
+        assert!(anna.is_member && anna.is_active);
+        assert_eq!(anna.work_phone, "");
+
+        let ben = parsed.entries.get(1).expect("ben");
+        let Record::Child(child) = &ben.record else { panic!("expected a child") };
+        assert_eq!(child.cell_phone, "(931) 555-0606");
+        assert!(child.on_bulletin_email_list);
+        assert_eq!(
+            ben.warnings,
+            ["Birthday November 9 has no year, and Eusebius needs a full date of birth; add the year after importing."]
+        );
+
+        // Same child twice (names compared without case).
+        let problem = parsed.problems.first().expect("duplicate");
+        assert_eq!(problem.line, 4);
+        assert!(problem.message.contains("same child"), "{}", problem.message);
+    }
+
+    #[test]
+    fn imports_baptisms() {
+        let parsed = parse_as(ImportFormat::Baptisms, &[
+            "FAMILY_ID,LAST_NAME,FIRST_NAME,DATE_BAPTISED,WITNESS,WHERE_BAPTISED,",
+            "0478,Rivera,Grace,06/15/2014,Elijah Turner,Main sanctuary,",
+            "0209,Turner,Ada,,,,",
+            "0478,Rivera,Sam,07/01/2016,,,",
+        ])
+        .expect("parses");
+
+        let first = parsed.entries.first().expect("grace");
+        let Record::Baptism(b) = &first.record else { panic!("expected a baptism") };
+        assert_eq!(b.date_baptized, "2014-06-15");
+        assert_eq!((b.witness.as_str(), b.location.as_str()), ("Elijah Turner", "Main sanctuary"));
+        assert!(first.warnings.is_empty());
+
+        let ada = parsed.entries.get(1).expect("ada");
+        assert_eq!(ada.warnings, ["No baptism date; left blank."]);
+
+        // Eusebius keeps one baptism per family ID.
+        let problem = parsed.problems.first().expect("second baptism in 0478");
+        assert_eq!(problem.line, 4);
+        assert!(problem.message.contains("one baptism per family ID"), "{}", problem.message);
+    }
+
+    #[test]
+    fn imports_deaths_from_separate_date_columns() {
+        let parsed = parse_as(ImportFormat::Deaths, &[
+            "LAST_NAME,FIRST_NAME,YEAR_OF_DEATH,DAY_OF_DEATH,MON_OF_DEATH,MONTH_NBR,",
+            "Lane,Ada,2025,3,Nov,11,",
+            "Reed,Bo,2026,15,,1,",
+            "Gray,Cy,,,,,",
+            "Hill,Di,2026,31,Feb,2,",
+            "Lane,Ada,2025,3,Nov,11,",
+        ])
+        .expect("parses");
+
+        let dates: Vec<String> = parsed
+            .entries
+            .iter()
+            .map(|e| match &e.record {
+                Record::Death(d) => d.date_of_death.clone(),
+                _ => panic!("expected a death"),
+            })
+            .collect();
+        assert_eq!(dates, ["2025-11-03", "2026-01-15", "", ""]);
+        assert_eq!(
+            parsed.entries.get(2).map(|e| e.warnings.clone()),
+            Some(vec!["No date of death; left blank.".to_string()])
+        );
+        assert!(parsed.entries.get(3).is_some_and(|e| e.warnings.iter().any(|w| w.contains("couldn't be read"))));
+        assert_eq!(parsed.problems.first().map(|p| p.line), Some(6));
+    }
+
+    #[test]
+    fn imports_the_works_file_with_categories() {
+        let parsed = parse(include_bytes!("testdata/alpha5_works.asc"), ImportFormat::Works)
+            .expect("parses");
+        assert!(parsed.problems.is_empty(), "{:?}", parsed.problems);
+
+        let categories: Vec<(String, String)> = parsed
+            .entries
+            .iter()
+            .filter_map(|e| match &e.record {
+                Record::Category { letter, name, .. } => Some((letter.clone(), name.clone())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(categories.len(), 16);
+        assert_eq!(categories.first(), Some(&("A".to_string(), "ADULT EDUCATION".to_string())));
+        assert!(categories.contains(&("D".to_string(), "CHILDRENS MINISTRY (NURSERY & K-5TH)".to_string())));
+
+        let works: HashMap<String, (String, String)> = parsed
+            .entries
+            .iter()
+            .filter_map(|e| match &e.record {
+                Record::Work { code, letter, description } => {
+                    Some((code.clone(), (letter.clone(), description.clone())))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(works.len(), 72);
+        let get = |code: &str| works.get(code).map(|(l, d)| (l.as_str(), d.as_str()));
+        // Quotes are kept, double spaces become commas, two-digit numbers work.
+        assert_eq!(get("C3"), Some(("C", "\"TINY TOES\" MINISTRY TO NEW MOTHERS")));
+        assert_eq!(get("I5"), Some(("I", "TRANSPORT INDIVIDUALS TO DOCTORS, ETC.")));
+        assert_eq!(
+            get("I10"),
+            Some(("I", "WORK WITH ELDERS, DEACONS & MINISTERS TO ENCOURAGE GREATER INVOLVEMENT"))
+        );
+        assert_eq!(get("J3"), Some(("J", "ASSIST IN MISSION TEAM PREPARATION, PACKING, ETC.")));
+        assert_eq!(get("P4"), Some(("P", "READ SCRIPTURE PUBLICLY")));
+    }
+
+    #[test]
+    fn bad_work_codes_are_problems() {
+        let parsed = parse_as(ImportFormat::Works, &[
+            "WORK_CODE,DESCRIPTION,",
+            "12,NO LETTER,",
+            "Q,NO NUMBER,",
+            "R1,,",
+            "s2,lower case is fine,",
+            "S2,DUPLICATE,",
+        ])
+        .expect("parses");
+        let lines: Vec<usize> = parsed.problems.iter().map(|p| p.line).collect();
+        assert_eq!(lines, [2, 3, 4, 6]);
+        assert_eq!(parsed.entries.first().map(|e| e.record.code().to_string()), Some("S2".to_string()));
+    }
+
+    #[test]
+    fn every_format_rejects_every_other_format() {
+        let headers: Vec<(ImportFormat, String)> = ImportFormat::ALL
+            .iter()
+            .map(|f| (*f, f.columns().join(",")))
+            .collect();
+        for (chosen, _) in &headers {
+            for (actual, header) in &headers {
+                let result = parse(header.as_bytes(), *chosen);
+                assert_eq!(result.is_ok(), chosen == actual, "{actual:?} file read as {chosen:?}");
+            }
+        }
     }
 }
