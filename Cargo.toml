@@ -17,12 +17,13 @@ serde-wasm-bindgen = "0.6"
 console_error_panic_hook = "0.1.7"
 models = { path = "./models" }
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
+gloo-events = "0.3.1"
 
 [workspace]
 members = ["src-tauri"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 
 [profile.release]
 opt-level = "z"
@@ -30,3 +31,24 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
+
+[lints.clippy]
+pedantic = { level = "deny", priority = -1 }
+nursery = { level = "deny", priority = -1 }
+
+future_not_send = "allow"
+
+# DENY PANICS
+unwrap_used = "deny"
+expect_used = "deny"
+indexing_slicing = "deny"
+arithmetic_side_effects = "deny"
+unreachable = "deny"
+unimplemented = "deny"
+unchecked_time_subtraction = "deny"
+todo = "deny"
+string_slice = "deny"
+panic_in_result_fn = "deny"
+panic = "deny"
+exit = "deny"
+as_conversions = "deny"
