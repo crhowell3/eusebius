@@ -4,15 +4,13 @@ use wasm_bindgen_futures::spawn_local;
 use yew::prelude::*;
 
 use crate::tabs::{
-    About, AssignmentsTab, BackupsTabBody, BaptismsTabBody, DeathTabBody, MainMenu, MemberTabBody,
+    AssignmentsTab, BackupsTabBody, BaptismsTabBody, DeathTabBody, MainMenu, MemberTabBody,
     SettingsTabBody, ViewTables, WorkTabBody,
 };
 
 use crate::utils::{apply_theme, invoke};
 
 use models::AppSettings;
-
-const COMMIT: &str = env!("GIT_COMMIT_HASH");
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct Tab {
@@ -38,7 +36,6 @@ fn tab_pane(props: &TabPaneProps) -> Html {
         "perform-backup" => html! { <BackupsTabBody /> },
         "view-tables" => html! { <ViewTables /> },
         "settings" => html! { <SettingsTabBody /> },
-        "about" => html! { <About version={env!("CARGO_PKG_VERSION")} commit={COMMIT} /> },
         _ => html! {},
     };
 

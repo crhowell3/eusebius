@@ -39,7 +39,14 @@ pub fn run() -> tauri::Result<()> {
             })?;
 
             app.manage(DbState(pool));
-            app.manage(cmd::load_initial_settings(app.handle()));
+
+            let initial_settings = cmd::load_initial_settings(app.handle());
+            // Apply the saved UI scale before the first paint so the window
+            // doesn't flash at 100% and then jump.
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.set_zoom(models::ui_scale_factor(initial_settings.ui_scale));
+            }
+            app.manage(initial_settings);
 
             Ok(())
         })
@@ -87,6 +94,7 @@ pub fn run() -> tauri::Result<()> {
             settings::load_settings,
             settings::save_settings,
             settings::reset_settings,
+            settings::set_ui_scale,
             // Backups
             backup::list_backups,
             backup::create_backup,

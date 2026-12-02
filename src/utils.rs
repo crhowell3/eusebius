@@ -105,6 +105,22 @@ pub fn apply_theme(theme: &str) {
     let _ = root.set_attribute("data-theme", resolved);
 }
 
+/// Zooms the whole interface to `percent` (100 = normal size).
+/// Fire-and-forget: the backend clamps the value and a failure just leaves
+/// the current scale in place.
+pub fn apply_ui_scale(percent: u32) {
+    #[derive(serde::Serialize)]
+    struct Args {
+        scale: u32,
+    }
+    let Ok(args) = serde_wasm_bindgen::to_value(&Args { scale: percent }) else {
+        return;
+    };
+    wasm_bindgen_futures::spawn_local(async move {
+        let _ = invoke("set_ui_scale", args).await;
+    });
+}
+
 pub fn octoberware() -> Html {
     html! {
         <div>

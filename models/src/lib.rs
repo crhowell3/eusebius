@@ -1,9 +1,27 @@
 use serde::{Deserialize, Serialize};
 
+/// UI scale choices offered in Settings, as percentages.
+pub const UI_SCALE_OPTIONS: [u32; 6] = [80, 90, 100, 110, 125, 150];
+pub const UI_SCALE_DEFAULT: u32 = 100;
+pub const UI_SCALE_MIN: u32 = 50;
+pub const UI_SCALE_MAX: u32 = 200;
+
+/// Converts a stored percentage into the zoom factor the webview expects,
+/// clamped to a sane range in case settings.toml was edited by hand.
+#[must_use]
+pub fn ui_scale_factor(percent: u32) -> f64 {
+    f64::from(percent.clamp(UI_SCALE_MIN, UI_SCALE_MAX)) / 100.0
+}
+
+// `serde(default)` lets settings files written by older versions (which
+// lack newer fields such as `ui_scale`) still load, filling the gaps from
+// `Default`. Unknown keys from older versions (e.g. `font_size`) are ignored.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct AppSettings {
     pub theme: String,
-    pub font_size: u32,
+    /// Whole-interface zoom, in percent (100 = normal size).
+    pub ui_scale: u32,
     pub confirm_before_delete: bool,
     pub rows_per_page: u32,
     pub max_backups: u32,
@@ -14,7 +32,7 @@ impl Default for AppSettings {
     fn default() -> Self {
         Self {
             theme: "system".to_string(),
-            font_size: 16,
+            ui_scale: UI_SCALE_DEFAULT,
             confirm_before_delete: true,
             rows_per_page: 50,
             max_backups: 10,

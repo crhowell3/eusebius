@@ -9,7 +9,7 @@ pub mod settings;
 pub mod view_tables;
 pub mod works;
 
-pub use about::About;
+pub use about::AboutDialog;
 pub use assignments::AssignmentsTab;
 pub use backups::BackupsTabBody;
 pub use baptisms::BaptismsTabBody;

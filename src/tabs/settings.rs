@@ -5,8 +5,8 @@ use wasm_bindgen_futures::spawn_local;
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
-use crate::utils::{apply_theme, invoke};
-use models::AppSettings;
+use crate::utils::{apply_theme, apply_ui_scale, invoke};
+use models::{AppSettings, UI_SCALE_OPTIONS};
 
 async fn fetch_settings() -> Result<AppSettings, String> {
     let result = invoke("load_settings", JsValue::UNDEFINED)
@@ -104,6 +104,9 @@ pub fn settings_tab_body() -> Html {
             spawn_local(async move {
                 match do_reset().await {
                     Ok(defaults) => {
+                        // Show the defaults straight away, not after a restart.
+                        apply_theme(&defaults.theme);
+                        apply_ui_scale(defaults.ui_scale);
                         settings.set(defaults);
                         dirty.set(false);
                         success.set(Some("Settings reset to defaults.".to_string()));
@@ -294,21 +297,37 @@ pub fn settings_tab_body() -> Html {
 
                         <div class="settings-row">
                             <div class="settings-row-label">
-                                <span class="settings-label">{ "Font Size" }</span>
+                                <span class="settings-label" id="ui-scale-label">{ "UI Scale" }</span>
                                 <span class="settings-description">
-                                    { "Base font size in pixels (default: 15)" }
+                                    { "Makes everything larger or smaller. Changes preview immediately." }
                                 </span>
                             </div>
                             <div class="settings-row-control">
-                                <input
-                                    type="number"
-                                    class="settings-number-input"
-                                    min="11"
-                                    max="22"
-                                    value={ settings.font_size.to_string() }
-                                    onchange={ set_u32(|s, v| s.font_size = v) }
-                                />
-                                <span class="settings-unit">{ "px" }</span>
+                                <div class="settings-theme-picker" role="group" aria-labelledby="ui-scale-label">
+                                    { for UI_SCALE_OPTIONS.iter().map(|&pct| {
+                                        let is_active = settings.ui_scale == pct;
+                                        let settings = settings.clone();
+                                        let dirty = dirty.clone();
+                                        html! {
+                                            <button
+                                                class={ if is_active { "theme-option theme-option--active" } else { "theme-option" } }
+                                                aria-pressed={ is_active.to_string() }
+                                                onclick={ Callback::from(move |_: MouseEvent| {
+                                                    if settings.ui_scale == pct {
+                                                        return;
+                                                    }
+                                                    let mut next = (*settings).clone();
+                                                    next.ui_scale = pct;
+                                                    settings.set(next);
+                                                    dirty.set(true);
+                                                    apply_ui_scale(pct);
+                                                }) }
+                                            >
+                                                { format!("{pct}%") }
+                                            </button>
+                                        }
+                                    }) }
+                                </div>
                             </div>
                         </div>
                     </div>

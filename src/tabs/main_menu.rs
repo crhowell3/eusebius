@@ -1,7 +1,8 @@
 use gloo_events::{EventListener, EventListenerOptions};
 use yew::prelude::*;
 
-use crate::actions::{Action, GROUPS, Group, SEARCH_ONLY};
+use crate::actions::{Action, GROUPS, SEARCH_ONLY};
+use crate::tabs::AboutDialog;
 use crate::utils::invoke;
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::spawn_local;
@@ -9,12 +10,9 @@ use wasm_bindgen_futures::spawn_local;
 /// Groups (and their actions) that match the current search, in display order.
 fn visible_groups(query: &str) -> Vec<(&'static str, Vec<Action>)> {
     let searching = !query.trim().is_empty();
-    let mut groups: Vec<&Group> = GROUPS.iter().collect();
-    if searching {
-        groups.push(&SEARCH_ONLY);
-    }
-    groups
-        .into_iter()
+    GROUPS
+        .iter()
+        .chain(searching.then_some(&SEARCH_ONLY))
         .filter_map(|g| {
             let items: Vec<Action> = g
                 .actions
@@ -36,29 +34,33 @@ pub struct MainMenuProps {
 pub fn main_menu(props: &MainMenuProps) -> Html {
     let query = use_state(String::new);
     let active = use_state(|| 0usize);
+    let show_about = use_state(|| false);
 
-    let open_tab = props.open_tab.clone();
     let groups = visible_groups(&query);
     let flat: Vec<Action> = groups.iter().flat_map(|(_, a)| a.iter().copied()).collect();
     let active_idx = (*active).min(flat.len().saturating_sub(1));
 
     let run = {
-        let open_tab = open_tab.clone();
-        Callback::from(move |action: Action| {
-            let open_tab = open_tab.clone();
-            spawn_local(async move {
-                if action == Action::Exit {
-                    let _ = invoke("exit_app", JsValue::UNDEFINED).await;
-                } else {
-                    open_tab.emit((action.id().to_string(), action.label().to_string()));
-                }
-            });
+        let open_tab = props.open_tab.clone();
+        let show_about = show_about.clone();
+        Callback::from(move |action: Action| match action {
+            // About is a popup over the menu, not a tab.
+            Action::About => show_about.set(true),
+            Action::Exit => spawn_local(async move {
+                let _ = invoke("exit_app", JsValue::UNDEFINED).await;
+            }),
+            _ => open_tab.emit((action.id().to_string(), action.label().to_string())),
         })
+    };
+
+    let close_about = {
+        let show_about = show_about.clone();
+        Callback::from(move |()| show_about.set(false))
     };
 
     {
         let run = run.clone();
-        use_effect_with((), move |_| {
+        use_effect_with((), move |()| {
             let document = web_sys::window().and_then(|w| w.document());
             let listener = document.map(|doc| {
                 EventListener::new_with_options(
@@ -91,7 +93,7 @@ pub fn main_menu(props: &MainMenuProps) -> Html {
                 .iter()
                 .map(|&action| {
                     let idx = row;
-                    row += 1;
+                    row = row.saturating_add(1);
                     let is_active = idx == active_idx;
                     let onclick = {
                         let run = run.clone();
@@ -164,6 +166,10 @@ pub fn main_menu(props: &MainMenuProps) -> Html {
                 </div>
                 { footer_btn(Action::Exit, Some("danger")) }
             </footer>
+
+            if *show_about {
+                <AboutDialog on_close={ close_about } />
+            }
         </div>
     }
 }

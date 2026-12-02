@@ -61,6 +61,20 @@ pub fn save_settings(app: tauri::AppHandle, settings: AppSettings) -> Result<(),
     Ok(())
 }
 
+/// Zooms the whole interface. `scale` is a percentage (100 = normal).
+/// Called live from the Settings tab; the saved value is re-applied at
+/// startup in `lib.rs`.
+///
+/// # Errors
+///
+/// Returns an error if the webview rejects the zoom level.
+#[tauri::command]
+pub fn set_ui_scale(webview: tauri::Webview, scale: u32) -> Result<(), String> {
+    webview
+        .set_zoom(models::ui_scale_factor(scale))
+        .map_err(|e| format!("Failed to set UI scale: {e}"))
+}
+
 /// # Errors
 ///
 /// Returns an error if the settings file cannot be written.
