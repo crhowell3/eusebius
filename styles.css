@@ -1727,7 +1727,8 @@ kbd {
 .backup-tab-root,
 .assignments-root,
 .settings-root,
-.print-root {
+.print-root,
+.import-root {
     display: flex;
     flex-direction: column;
     gap: var(--space-4);
@@ -2172,4 +2173,66 @@ kbd {
 .print-footer .settings-banner {
     flex: 1 1 260px;
     padding-block: var(--space-2);
+}
+
+/* ── Import ── */
+.import-file {
+    margin-top: var(--space-2);
+    font-size: var(--text-sm);
+    color: var(--text-secondary);
+}
+.import-file strong {
+    font-family: var(--font-mono);
+    font-weight: var(--weight-medium);
+    color: var(--text-primary);
+}
+.import-fineprint {
+    padding: var(--space-3) var(--space-6);
+    font-size: var(--text-xs);
+    color: var(--text-secondary);
+    border-top: 1px solid var(--border-subtle);
+    background: var(--bg-sunken);
+}
+.import-summary {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+}
+.import-table-body {
+    max-height: 60vh;
+}
+.import-line {
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    color: var(--text-secondary);
+}
+.import-notes {
+    font-size: var(--text-xs);
+    color: var(--color-warning);
+}
+.import-notes div + div {
+    margin-top: var(--space-1);
+}
+.import-problems {
+    list-style: none;
+    max-height: 240px;
+    overflow-y: auto;
+}
+.import-problem {
+    display: flex;
+    gap: var(--space-3);
+    padding: var(--space-2) var(--space-4);
+    font-size: var(--text-sm);
+    border-bottom: 1px solid var(--border-subtle);
+}
+.import-problem:last-child {
+    border-bottom: none;
+}
+.import-problem .import-line {
+    flex-shrink: 0;
+    width: 56px;
+    padding-top: 2px;
+}
+.import-root .works-table-card {
+    min-height: 0;
 }

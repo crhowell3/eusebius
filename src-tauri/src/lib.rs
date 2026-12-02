@@ -1,6 +1,6 @@
 pub mod cmd;
 
-use crate::cmd::{DbState, backup, db, general, print, settings};
+use crate::cmd::{DbState, backup, db, general, import, print, settings};
 
 use tauri::Manager;
 
@@ -102,6 +102,10 @@ pub fn run() -> tauri::Result<()> {
             backup::list_backups,
             backup::create_backup,
             backup::delete_backup,
+            // Import
+            import::pick_import_file,
+            import::preview_alpha5_import,
+            import::run_alpha5_import,
             // Print
             print::print_report,
             // App / misc
