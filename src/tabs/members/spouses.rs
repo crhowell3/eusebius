@@ -182,7 +182,7 @@ pub fn spouses(props: &SpousesProps) -> Html {
                 <h3 class="works-form-title">{ "Spouse Information" }</h3>
 
                 if let Some(fid) = &props.selected_family_id {
-                    <span class="works-table-count" style="margin-left: auto">
+                    <span class="works-table-count ml-auto">
                         { format!("Family {}", fid) }
                     </span>
                     if *is_existing {
@@ -198,7 +198,7 @@ pub fn spouses(props: &SpousesProps) -> Html {
             </div>
 
             if !has_family {
-                <div class="works-table-empty" style="padding: var(--space-8)">
+                <div class="works-table-empty">
                     <svg xmlns="http://www.w3.org/2000/svg" width="28" height="28"
                         viewBox="0 0 24 24" fill="none" stroke="currentColor"
                         stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"
@@ -212,7 +212,7 @@ pub fn spouses(props: &SpousesProps) -> Html {
                     </span>
                 </div>
             } else if *loading {
-                <div class="works-table-empty" style="padding: var(--space-8)">
+                <div class="works-table-empty">
                     <span class="works-table-empty-text">{ "Loading..." }</span>
                 </div>
 

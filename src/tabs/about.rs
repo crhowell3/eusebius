@@ -41,7 +41,7 @@ pub fn about(props: &AboutProps) -> Html {
     html! {
         <div class="menu-backdrop">
             <div class="about-panel">
-                <img src="assets/64x64.png" alt="Application Icon" style="margin-bottom: 14px"/>
+                <img src="assets/64x64.png" alt="Application Icon" class="about-icon"/>
                 <h1 class="about-title">{format!("eusebius {}", props.version)}</h1>
                 <div class="about-field">
                     <span class="about-label">{ "Author" }</span>

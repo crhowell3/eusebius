@@ -34,7 +34,7 @@ pub fn member_tab_body() -> Html {
     html! {
         <div class="member-tab-root">
             <div class="member-tab-toolbar">
-                <button class="member-form-toggle" onclick={ on_toggle_form }>
+                <button class="btn btn-secondary btn-sm" onclick={ on_toggle_form }>
                     if *form_open {
                         <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14"
                             viewBox="0 0 24 24" fill="none" stroke="currentColor"

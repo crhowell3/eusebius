@@ -258,7 +258,8 @@ pub fn assignments_tab() -> Html {
                     </svg>
                     { err }
                     <button
-                        style="margin-left: auto; background: none; border: none; cursor: pointer; color: inherit;"
+                        class="alert-dismiss"
+                        aria-label="Dismiss"
                         onclick={ Callback::from({ let e = error.clone(); move |_: MouseEvent| e.set(None) }) }
                     >{ "×" }</button>
                 </div>
@@ -359,7 +360,7 @@ pub fn assignments_tab() -> Html {
                                 { "Unsaved changes" }
                             </span>
                         }
-                        <div style="margin-left: auto; display: flex; gap: var(--space-2);">
+                        <div class="toolbar-actions">
                             if dirty {
                                 <button
                                     class="btn btn-ghost btn-sm"

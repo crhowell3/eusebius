@@ -359,7 +359,8 @@ pub fn categories_table(props: &CategoriesTableProps) -> Html {
                     </svg>
                     { err }
                     <button
-                        style="margin-left: auto; background: none; border: none; cursor: pointer; color: inherit;"
+                        class="alert-dismiss"
+                        aria-label="Dismiss"
                         onclick={ Callback::from({
                             let error = error.clone();
                             move |_: MouseEvent| error.set(None)
