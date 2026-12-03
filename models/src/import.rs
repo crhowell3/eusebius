@@ -68,7 +68,10 @@ impl ImportFormat {
                 "Each row is a child of the household with the same family ID; a household can have several. \
                  The household must already be in Eusebius, so import Members first."
             }
-            Self::Baptisms => "Each row is a baptism. Eusebius keeps one baptism per family ID.",
+            Self::Baptisms => {
+                "Each row is a baptism; a household can have several. FAMILY_ID links a baptism to its \
+                 household and can be blank for someone who isn't a member."
+            }
             Self::Deaths => "Each row is a death, dated from its year, month and day columns.",
             Self::Works => {
                 "Codes ending in 0 (A0, B0, ...) are categories; other codes with the same letter \
@@ -162,10 +165,11 @@ impl ImportFormat {
     #[must_use]
     pub const fn required_columns(self) -> &'static [&'static str] {
         match self {
-            Self::Members | Self::Spouses | Self::Children | Self::Baptisms => {
+            Self::Members | Self::Spouses | Self::Children => {
                 &["FAMILY_ID", "LAST_NAME", "FIRST_NAME"]
             }
-            Self::Deaths => &["LAST_NAME", "FIRST_NAME"],
+            // A baptism's family ID is optional, so the column is too.
+            Self::Baptisms | Self::Deaths => &["LAST_NAME", "FIRST_NAME"],
             Self::Works => &["WORK_CODE", "DESCRIPTION"],
         }
     }
@@ -207,7 +211,7 @@ impl ImportFormat {
             Self::Members => "a family ID belongs to one household",
             Self::Spouses => "a family has one spouse",
             Self::Children => "it's the same child",
-            Self::Baptisms => "Eusebius keeps one baptism per family ID",
+            Self::Baptisms => "it's the same baptism",
             Self::Deaths => "it's the same record",
             Self::Works => "each work code is used once",
         }
@@ -230,7 +234,7 @@ impl ImportFormat {
         match self {
             Self::Members => "City",
             Self::Spouses | Self::Children => "Household",
-            Self::Baptisms => "Baptized",
+            Self::Baptisms => "Household",
             Self::Deaths => "Died",
             Self::Works => "Category",
         }

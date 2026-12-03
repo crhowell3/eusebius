@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use models::ImportStatus;
 use sqlx::SqlitePool;
 
-use super::alpha5::{Entry, Record, child_key, death_key};
+use super::alpha5::{Entry, Record, baptism_key, child_key, death_key};
 
 /// Tag of the category that works without a category go into. Created by
 /// the first migration.
@@ -60,9 +60,10 @@ impl Existing {
             sqlx::query_as("SELECT family_id, first_name, last_name FROM children")
                 .fetch_all(pool)
                 .await?;
-        let baptisms: Vec<String> = sqlx::query_scalar("SELECT family_id FROM baptisms")
-            .fetch_all(pool)
-            .await?;
+        let baptisms: Vec<(String, String, String)> =
+            sqlx::query_as("SELECT first_name, last_name, date_baptized FROM baptisms")
+                .fetch_all(pool)
+                .await?;
         let deaths: Vec<(String, String, String)> =
             sqlx::query_as("SELECT first_name, last_name, date_of_death FROM deaths")
                 .fetch_all(pool)
@@ -85,7 +86,10 @@ impl Existing {
                 .iter()
                 .map(|(id, first, last)| child_key(id, first, last))
                 .collect(),
-            baptisms: baptisms.into_iter().collect(),
+            baptisms: baptisms
+                .iter()
+                .map(|(first, last, date)| baptism_key(first, last, date))
+                .collect(),
             deaths: deaths
                 .iter()
                 .map(|(first, last, date)| death_key(first, last, date))
@@ -136,7 +140,7 @@ impl Existing {
             Record::Child(c) if !has_household(&c.family_id) => return ImportStatus::NoHousehold,
             Record::Child(_) => self.children.contains(&record.key()),
             Record::Death(_) => self.deaths.contains(&record.key()),
-            Record::Baptism(b) => self.baptisms.contains(&b.family_id),
+            Record::Baptism(_) => self.baptisms.contains(&record.key()),
             Record::Category { letter, .. } => {
                 matches!(self.category_for(letter, file), CategoryMatch::Existing { .. })
             }
@@ -170,7 +174,18 @@ impl Existing {
             Record::Household(f) => (f.city.clone(), None),
             Record::Spouse(s) => (household(&s.family_id), None),
             Record::Child(c) => (household(&c.family_id), None),
-            Record::Baptism(b) => (b.date_baptized.clone(), None),
+            Record::Baptism(b) if b.family_id.is_empty() => (String::new(), None),
+            Record::Baptism(b) => self.households.get(&b.family_id).map_or_else(
+                || {
+                    let note = format!(
+                        "Family {} isn't in Eusebius yet; the baptism is imported and links to \
+                         that household once it's added.",
+                        b.family_id
+                    );
+                    (String::new(), Some(note))
+                },
+                |name| (name.clone(), None),
+            ),
             Record::Death(d) => (d.date_of_death.clone(), None),
             Record::Category { .. } => ("(category)".to_string(), None),
             Record::Work { letter, .. } => match self.category_for(letter, file) {

@@ -61,6 +61,7 @@ impl Record {
     pub fn key(&self) -> String {
         match self {
             Self::Child(c) => child_key(&c.family_id, &c.first_name, &c.last_name),
+            Self::Baptism(b) => baptism_key(&b.first_name, &b.last_name, &b.date_baptized),
             Self::Death(d) => death_key(&d.first_name, &d.last_name, &d.date_of_death),
             _ => self.code().to_lowercase(),
         }
@@ -69,9 +70,9 @@ impl Record {
     /// How the record is named in messages.
     fn describe(&self) -> String {
         match self {
-            Self::Household(_) | Self::Spouse(_) | Self::Baptism(_) => {
-                format!("Family ID {}", self.code())
-            }
+            Self::Household(_) | Self::Spouse(_) => format!("Family ID {}", self.code()),
+            Self::Baptism(b) if b.date_baptized.is_empty() => self.name(),
+            Self::Baptism(b) => format!("{} ({})", self.name(), b.date_baptized),
             Self::Child(c) => format!("{} in family {}", self.name(), c.family_id),
             Self::Death(d) if d.date_of_death.is_empty() => self.name(),
             Self::Death(d) => format!("{} ({})", self.name(), d.date_of_death),
@@ -83,6 +84,12 @@ impl Record {
 /// Identifies a child: same family and name (ignoring case).
 pub fn child_key(family_id: &str, first: &str, last: &str) -> String {
     format!("{family_id}|{}|{}", first.trim(), last.trim()).to_lowercase()
+}
+
+/// Identifies a baptism: same name and date (ignoring case). Family ID
+/// isn't part of it, since one family can have several baptisms.
+pub fn baptism_key(first: &str, last: &str, date: &str) -> String {
+    format!("baptism|{}|{}|{date}", first.trim(), last.trim()).to_lowercase()
 }
 
 /// Identifies a death: same name and date (ignoring case).
@@ -374,9 +381,27 @@ fn convert_child(row: &Row) -> Result<(Record, Vec<String>), String> {
     Ok((Record::Child(child), warnings))
 }
 
+/// The family ID is optional: someone baptized here may not be a member.
 fn convert_baptism(row: &Row) -> Result<(Record, Vec<String>), String> {
     let mut warnings = Vec::new();
-    let (family_id, first_name, last_name) = identity(row)?;
+    let raw_id = row.get("FAMILY_ID");
+    let family_id = if raw_id.is_empty() {
+        String::new()
+    } else {
+        family_id(raw_id).unwrap_or_else(|_| {
+            warnings.push(format!(
+                "Family ID \u{201c}{raw_id}\u{201d} isn't a number up to 4 digits; \
+                 imported without a household link."
+            ));
+            String::new()
+        })
+    };
+    let who = if family_id.is_empty() {
+        "A baptism".to_string()
+    } else {
+        format!("The baptism in family {family_id}")
+    };
+    let (first_name, last_name) = names(row, &who)?;
 
     let raw = row.get("DATE_BAPTISED");
     let date_baptized = parse_date(raw).map_or_else(
@@ -392,12 +417,14 @@ fn convert_baptism(row: &Row) -> Result<(Record, Vec<String>), String> {
     );
 
     let baptism = Baptism {
+        id: 0,
         family_id,
         last_name,
         first_name,
         date_baptized,
         witness: row.get("WITNESS").to_string(),
         location: row.get("WHERE_BAPTISED").to_string(),
+        household_name: String::new(),
     };
     Ok((Record::Baptism(baptism), warnings))
 }
@@ -1076,17 +1103,21 @@ mod tests {
     }
 
     #[test]
-    fn imports_baptisms() {
+    fn imports_baptisms_several_per_family_and_without_one() {
         let parsed = parse_as(ImportFormat::Baptisms, &[
             "FAMILY_ID,LAST_NAME,FIRST_NAME,DATE_BAPTISED,WITNESS,WHERE_BAPTISED,",
             "0478,Rivera,Grace,06/15/2014,Elijah Turner,Main sanctuary,",
             "0209,Turner,Ada,,,,",
             "0478,Rivera,Sam,07/01/2016,,,",
+            ",Visitor,Lee,08/20/2019,,Creek,",
+            "ABC,Odd,Id,01/01/2020,,,",
+            "0478,rivera,GRACE,06/15/2014,,,",
         ])
         .expect("parses");
 
         let first = parsed.entries.first().expect("grace");
         let Record::Baptism(b) = &first.record else { panic!("expected a baptism") };
+        assert_eq!(b.family_id, "0478");
         assert_eq!(b.date_baptized, "2014-06-15");
         assert_eq!((b.witness.as_str(), b.location.as_str()), ("Elijah Turner", "Main sanctuary"));
         assert!(first.warnings.is_empty());
@@ -1094,10 +1125,18 @@ mod tests {
         let ada = parsed.entries.get(1).expect("ada");
         assert_eq!(ada.warnings, ["No baptism date; left blank."]);
 
-        // Eusebius keeps one baptism per family ID.
-        let problem = parsed.problems.first().expect("second baptism in 0478");
-        assert_eq!(problem.line, 4);
-        assert!(problem.message.contains("one baptism per family ID"), "{}", problem.message);
+        // A second baptism in family 0478 and one with no family ID are both kept.
+        let ids: Vec<&str> = parsed.entries.iter().map(|e| e.record.code()).collect();
+        assert_eq!(ids, ["0478", "0209", "0478", "", ""]);
+
+        // An unusable family ID is dropped with a note, not the whole row.
+        let odd = parsed.entries.get(4).expect("odd id");
+        assert!(odd.warnings.iter().any(|w| w.contains("without a household link")), "{:?}", odd.warnings);
+
+        // The same person and date twice is the same baptism.
+        let problem = parsed.problems.first().expect("duplicate");
+        assert_eq!(problem.line, 7);
+        assert!(problem.message.contains("same baptism"), "{}", problem.message);
     }
 
     #[test]

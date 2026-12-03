@@ -12,13 +12,12 @@ use crate::on_sort;
 use crate::utils::{fetch_records, invoke};
 use models::Baptism;
 
-async fn delete_baptisms(family_ids: Vec<String>) -> Result<(), String> {
+async fn delete_baptisms(ids: Vec<i64>) -> Result<(), String> {
     #[derive(Serialize)]
-    #[serde(rename_all = "camelCase")]
     struct Args {
-        family_ids: Vec<String>,
+        ids: Vec<i64>,
     }
-    let args = to_value(&Args { family_ids }).map_err(|e| e.to_string())?;
+    let args = to_value(&Args { ids }).map_err(|e| e.to_string())?;
     let _ = invoke("delete_baptisms", args)
         .await
         .map_err(|e| e.as_string().unwrap_or_else(|| "Unknown error".to_string()))?;
@@ -44,6 +43,7 @@ async fn update_baptism(baptism: Baptism) -> Result<(), String> {
 enum SortColumn {
     #[default]
     FamilyId,
+    Household,
     LastName,
     FirstName,
     DateBaptized,
@@ -56,6 +56,7 @@ fn sort_baptisms(baptisms: &[Baptism], sort: &SortState<SortColumn>) -> Vec<Bapt
     sorted.sort_by(|a, b| {
         let ord = match sort.column {
             SortColumn::FamilyId => a.family_id.cmp(&b.family_id),
+            SortColumn::Household => a.household_name.cmp(&b.household_name),
             SortColumn::LastName => a.last_name.cmp(&b.last_name),
             SortColumn::FirstName => a.first_name.cmp(&b.first_name),
             SortColumn::DateBaptized => a.date_baptized.cmp(&b.date_baptized),
@@ -80,7 +81,9 @@ pub fn baptisms_table(props: &BaptismsTableProps) -> Html {
     let baptisms = use_state(Vec::<Baptism>::new);
     let saved_baptisms = use_state(Vec::<Baptism>::new);
     let error = use_state(|| None::<String>);
-    let selected = use_state(HashSet::<String>::new);
+    let selected = use_state(HashSet::<i64>::new);
+    // Bumped after saving, to reload household names for changed family IDs.
+    let reload = use_state(|| 0_u32);
     let initial_load = use_state(|| true);
     let sort = use_state(SortState::default);
     let mode = use_state(|| TableMode::View);
@@ -92,7 +95,7 @@ pub fn baptisms_table(props: &BaptismsTableProps) -> Html {
         let error = error.clone();
         let selected = selected.clone();
         let initial_load = initial_load.clone();
-        let trigger = props.refresh_trigger;
+        let trigger = (props.refresh_trigger, *reload);
 
         use_effect_with(trigger, move |_| {
             spawn_local(async move {
@@ -122,9 +125,10 @@ pub fn baptisms_table(props: &BaptismsTableProps) -> Html {
     let all_checked = !sorted_baptisms.is_empty()
         && sorted_baptisms
             .iter()
-            .all(|b| (*selected).contains(&b.family_id));
+            .all(|b| (*selected).contains(&b.id));
 
     let on_sort_family_id = on_sort!(SortColumn::FamilyId, sort);
+    let on_sort_household = on_sort!(SortColumn::Household, sort);
     let on_sort_last_name = on_sort!(SortColumn::LastName, sort);
     let on_sort_first_name = on_sort!(SortColumn::FirstName, sort);
     let on_sort_date_baptized = on_sort!(SortColumn::DateBaptized, sort);
@@ -150,12 +154,10 @@ pub fn baptisms_table(props: &BaptismsTableProps) -> Html {
 
     let on_row_toggle = {
         let selected = selected.clone();
-        Callback::from(move |family_id: String| {
+        Callback::from(move |id: i64| {
             let mut next = (*selected).clone();
-            if next.contains(&family_id) {
-                next.remove(&family_id);
-            } else {
-                next.insert(family_id);
+            if !next.remove(&id) {
+                next.insert(id);
             }
             selected.set(next);
         })
@@ -167,16 +169,11 @@ pub fn baptisms_table(props: &BaptismsTableProps) -> Html {
         Callback::from(move |_: Event| {
             if sorted_baptisms
                 .iter()
-                .all(|b| (*selected).contains(&b.family_id))
+                .all(|b| (*selected).contains(&b.id))
             {
                 selected.set(HashSet::new());
             } else {
-                selected.set(
-                    sorted_baptisms
-                        .iter()
-                        .map(|b| b.family_id.clone())
-                        .collect(),
-                );
+                selected.set(sorted_baptisms.iter().map(|b| b.id).collect());
             }
         })
     };
@@ -189,7 +186,7 @@ pub fn baptisms_table(props: &BaptismsTableProps) -> Html {
         let mode = mode.clone();
 
         Callback::from(move |_: MouseEvent| {
-            let to_delete: Vec<String> = (*selected).iter().cloned().collect();
+            let to_delete: Vec<i64> = (*selected).iter().copied().collect();
             let count = to_delete.len();
             let selected = selected.clone();
             let baptisms = baptisms.clone();
@@ -226,7 +223,7 @@ pub fn baptisms_table(props: &BaptismsTableProps) -> Html {
                     Ok(()) => {
                         let remaining: Vec<Baptism> = (*baptisms)
                             .iter()
-                            .filter(|b| !(*selected).contains(&b.family_id))
+                            .filter(|b| !(*selected).contains(&b.id))
                             .cloned()
                             .collect();
                         baptisms.set(remaining.clone());
@@ -252,16 +249,7 @@ pub fn baptisms_table(props: &BaptismsTableProps) -> Html {
 
             let changed: Vec<Baptism> = (*baptisms)
                 .iter()
-                .filter(|b| {
-                    !snapshot.iter().any(|n| {
-                        n.family_id == b.family_id
-                            && n.first_name == b.first_name
-                            && n.last_name == b.last_name
-                            && n.date_baptized == b.date_baptized
-                            && n.location == b.location
-                            && n.witness == b.witness
-                    })
-                })
+                .filter(|b| snapshot.iter().find(|n| n.id == b.id) != Some(*b))
                 .cloned()
                 .collect();
 
@@ -274,6 +262,7 @@ pub fn baptisms_table(props: &BaptismsTableProps) -> Html {
             let error = error.clone();
             let saving = saving.clone();
             let mode = mode.clone();
+            let reload = reload.clone();
 
             saving.set(true);
 
@@ -291,6 +280,7 @@ pub fn baptisms_table(props: &BaptismsTableProps) -> Html {
                     saved_baptisms.set((*baptisms).clone());
                     error.set(None);
                     mode.set(TableMode::View);
+                    reload.set((*reload).wrapping_add(1));
                 }
 
                 saving.set(false);
@@ -300,10 +290,10 @@ pub fn baptisms_table(props: &BaptismsTableProps) -> Html {
 
     let on_field_change = {
         Callback::from(
-            move |(family_id, field, value): (String, &'static str, String)| {
+            move |(id, field, value): (i64, &'static str, String)| {
                 baptisms.set({
                     let mut next = (*baptisms).clone();
-                    if let Some(b) = next.iter_mut().find(|b| b.family_id == family_id) {
+                    if let Some(b) = next.iter_mut().find(|b| b.id == id) {
                         match field {
                             "family_id" => b.family_id = value,
                             "last_name" => b.last_name = value,
@@ -415,6 +405,7 @@ pub fn baptisms_table(props: &BaptismsTableProps) -> Html {
                         <colgroup>
                             { if is_edit { html! { <col style="width: 44px" /> } } else { html! {} } }
                             <col style="width: 90px" />
+                            <col style="width: 150px" />
                             <col style="width: 130px" />
                             <col style="width: 130px" />
                             <col style="width: 150px" />
@@ -438,6 +429,16 @@ pub fn baptisms_table(props: &BaptismsTableProps) -> Html {
                                         { "Family ID" }
                                         { sort_icon(
                                             sort.column == SortColumn::FamilyId,
+                                            &sort.dir
+                                        ) }
+                                    </span>
+                                </th>
+                                <th class="works-table-th works-table-th--sortable"
+                                    onclick={ on_sort_household }>
+                                    <span class="works-table-th-inner">
+                                        { "Household" }
+                                        { sort_icon(
+                                            sort.column == SortColumn::Household,
                                             &sort.dir
                                         ) }
                                     </span>
@@ -496,26 +497,25 @@ pub fn baptisms_table(props: &BaptismsTableProps) -> Html {
                         </thead>
                         <tbody>
                             { for sorted_baptisms.iter().map(|b| {
-                                let family_id = b.family_id.clone();
-                                let is_checked = (*selected).contains(&b.family_id);
+                                let id = b.id;
+                                let is_checked = (*selected).contains(&b.id);
                                 let on_row_toggle = on_row_toggle.clone();
                                 let on_field_change = on_field_change.clone();
 
                                 let make_field_callback = {
                                     let on_field_change = on_field_change.clone();
-                                    let family_id = family_id.clone();
                                     move |field_name: &'static str| {
                                         let on_field_change = on_field_change.clone();
-                                        let family_id = family_id.clone();
                                         Callback::from(move |e: InputEvent| {
                                             use web_sys::HtmlInputElement;
                                             if let Some(input) = e.target_dyn_into::<HtmlInputElement>() {
-                                                on_field_change.emit((family_id.clone(), field_name, input.value()));
+                                                on_field_change.emit((id, field_name, input.value()));
                                             }
                                         })
                                     }
                                 };
 
+                                let on_change_family_id = make_field_callback("family_id");
                                 let on_change_last_name = make_field_callback("last_name");
                                 let on_change_first_name = make_field_callback("first_name");
                                 let on_change_date_baptized = make_field_callback("date_baptized");
@@ -529,7 +529,7 @@ pub fn baptisms_table(props: &BaptismsTableProps) -> Html {
                                 };
 
                                 html! {
-                                    <tr key={ b.family_id.clone() } class={ row_class }>
+                                    <tr key={ b.id } class={ row_class }>
                                         { if is_edit { html! {
                                             <td class="works-table-td works-table-td--check">
                                                 <input
@@ -537,16 +537,40 @@ pub fn baptisms_table(props: &BaptismsTableProps) -> Html {
                                                     checked={ is_checked }
                                                     onchange={
                                                         Callback::from(move |_: Event| {
-                                                            on_row_toggle.emit(family_id.clone());
+                                                            on_row_toggle.emit(id);
                                                         })
                                                     }
                                                 />
                                             </td>
                                         } } else { html! {} } }
                                         <td class="works-table-td">
-                                            <span class="works-table-code-badge">
-                                                { &b.family_id }
-                                            </span>
+                                            if is_edit {
+                                                <input
+                                                    type="text"
+                                                    class="cell-input"
+                                                    maxlength="4"
+                                                    inputmode="numeric"
+                                                    placeholder="None"
+                                                    aria-label="Family ID"
+                                                    value={ b.family_id.clone() }
+                                                    oninput={ on_change_family_id }
+                                                />
+                                            } else if b.family_id.is_empty() {
+                                                <span class="cell-empty">{ "None" }</span>
+                                            } else {
+                                                <span class="works-table-code-badge">
+                                                    { &b.family_id }
+                                                </span>
+                                            }
+                                        </td>
+                                        <td class="works-table-td">
+                                            if !b.household_name.is_empty() {
+                                                { &b.household_name }
+                                            } else if b.family_id.is_empty() {
+                                                <span class="cell-empty">{ "Not a member" }</span>
+                                            } else {
+                                                <span class="cell-empty">{ "No household yet" }</span>
+                                            }
                                         </td>
                                         <td class="works-table-td">
                                             {

@@ -229,12 +229,27 @@ async fn insert_child(tx: &mut Tx<'_>, child: &Child) -> Result<Outcome, sqlx::E
     Ok(Outcome::Inserted)
 }
 
-/// One baptism per family ID, as the `baptisms` table requires.
+/// A household can have several baptisms and a baptism may have no family
+/// ID, so the same name and date is what makes it the same baptism.
 async fn insert_baptism(tx: &mut Tx<'_>, baptism: &Baptism) -> Result<Outcome, sqlx::Error> {
-    let inserted = sqlx::query(
+    let exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM baptisms
+         WHERE lower(trim(first_name)) = lower(trim(?))
+           AND lower(trim(last_name)) = lower(trim(?))
+           AND date_baptized = ?)",
+    )
+    .bind(&baptism.first_name)
+    .bind(&baptism.last_name)
+    .bind(&baptism.date_baptized)
+    .fetch_one(&mut **tx)
+    .await?;
+    if exists {
+        return Ok(Outcome::Exists);
+    }
+
+    sqlx::query(
         "INSERT INTO baptisms (family_id, last_name, first_name, date_baptized, witness, location)
-         VALUES (?, ?, ?, ?, ?, ?)
-         ON CONFLICT(family_id) DO NOTHING",
+         VALUES (NULLIF(TRIM(?), ''), ?, ?, ?, ?, ?)",
     )
     .bind(&baptism.family_id)
     .bind(&baptism.last_name)
@@ -243,10 +258,8 @@ async fn insert_baptism(tx: &mut Tx<'_>, baptism: &Baptism) -> Result<Outcome, s
     .bind(&baptism.witness)
     .bind(&baptism.location)
     .execute(&mut **tx)
-    .await?
-    .rows_affected()
-        == 1;
-    Ok(if inserted { Outcome::Inserted } else { Outcome::Exists })
+    .await?;
+    Ok(Outcome::Inserted)
 }
 
 /// The same name and date of death is treated as the same record.
