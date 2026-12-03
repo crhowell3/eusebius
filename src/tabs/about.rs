@@ -32,17 +32,15 @@ pub fn about_dialog(props: &AboutDialogProps) -> Html {
             if let Some(btn) = close_ref.cast::<HtmlElement>() {
                 let _ = btn.focus();
             }
-            let listener = web_sys::window()
-                .and_then(|w| w.document())
-                .map(|doc| {
-                    EventListener::new(&doc, "keydown", move |event| {
-                        if let Some(e) = event.dyn_ref::<KeyboardEvent>()
-                            && e.key() == "Escape"
-                        {
-                            on_close.emit(());
-                        }
-                    })
-                });
+            let listener = web_sys::window().and_then(|w| w.document()).map(|doc| {
+                EventListener::new(&doc, "keydown", move |event| {
+                    if let Some(e) = event.dyn_ref::<KeyboardEvent>()
+                        && e.key() == "Escape"
+                    {
+                        on_close.emit(());
+                    }
+                })
+            });
             move || drop(listener)
         });
     }
@@ -81,10 +79,12 @@ pub fn about_dialog(props: &AboutDialogProps) -> Html {
 
                 <dl class="about-details">
                     <div class="about-field">
+                        <dd class="about-value">{octoberware()}</dd>
+                    </div>
+                    <div class="about-field">
                         <dt class="about-label">{ "Author" }</dt>
                         <dd class="about-value">
-                            { "Cameron Howell @" }
-                            { octoberware() }
+                            { "Cameron Howell" }
                         </dd>
                     </div>
                     <div class="about-field">

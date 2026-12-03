@@ -124,7 +124,7 @@ pub fn apply_ui_scale(percent: u32) {
 pub fn octoberware() -> Html {
     html! {
         <div>
-            <text class="press-start-2p-regular">{ "OCTOBER" }
+            <text class="press-start-2p-regular" style="font-size: 0.6rem">{ "OCTOBER" }
                 <tspan style="color: #ef8354">{ "WARE" }</tspan>
             </text>
         </div>
