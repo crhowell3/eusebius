@@ -70,6 +70,7 @@ pub fn run() -> tauri::Result<()> {
             db::child::get_children_by_family,
             db::child::delete_children,
             // Persons
+            db::persons::get_all_persons,
             db::persons::get_persons_for_family,
             db::persons::get_works_for_person,
             db::persons::get_persons_for_work,

@@ -2,7 +2,7 @@ use gloo_events::{EventListener, EventListenerOptions};
 use yew::prelude::*;
 
 use crate::actions::{Action, GROUPS, SEARCH_ONLY};
-use crate::tabs::AboutDialog;
+use crate::components::AboutDialog;
 use crate::utils::invoke;
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::spawn_local;

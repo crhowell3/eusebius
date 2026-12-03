@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use serde::Serialize;
 use serde_wasm_bindgen::{from_value, to_value};
@@ -10,7 +10,7 @@ use crate::components::sorting::{SortDir, SortState, sort_icon};
 use crate::components::tables::TableMode;
 use crate::on_sort;
 use crate::utils::{self, fetch_records, format_date, format_phone, invoke};
-use models::Family;
+use models::{Family, FamilyFilter, MembershipFilter, Person, StatusFilter, distinct_values};
 
 async fn delete_families(family_ids: Vec<String>) -> Result<(), String> {
     #[derive(Serialize)]
@@ -113,6 +113,10 @@ pub fn families_table(props: &FamiliesTableProps) -> Html {
     let sort = use_state(SortState::default);
     let mode = use_state(|| TableMode::View);
     let saving = use_state(|| false);
+    let filter = use_state(FamilyFilter::default);
+    // Family ID to the names of the rest of the household (spouse, children),
+    // so searching for them finds the household.
+    let household_names = use_state(HashMap::<String, String>::new);
 
     {
         let families = families.clone();
@@ -120,6 +124,7 @@ pub fn families_table(props: &FamiliesTableProps) -> Html {
         let error = error.clone();
         let selected = selected.clone();
         let initial_load = initial_load.clone();
+        let household_names = household_names.clone();
         let trigger = props.refresh_trigger;
 
         use_effect_with(trigger, move |_| {
@@ -133,13 +138,101 @@ pub fn families_table(props: &FamiliesTableProps) -> Html {
                     }
                     Err(e) => error.set(Some(e)),
                 }
+                if let Ok(people) = fetch_records::<Person>("get_all_persons").await {
+                    let mut names: HashMap<String, String> = HashMap::new();
+                    for person in people.iter().filter(|p| p.role != "head") {
+                        let entry = names.entry(person.family_id.clone()).or_default();
+                        entry.push(' ');
+                        entry.push_str(&person.first_name);
+                        entry.push(' ');
+                        entry.push_str(&person.last_name);
+                    }
+                    household_names.set(names);
+                }
                 initial_load.set(false);
             });
             || ()
         });
     }
 
-    let sorted_families = sort_families(&families, &sort);
+    // Filter on the saved values, so a row being edited doesn't disappear
+    // when an edit stops it matching. A row whose family ID was just edited
+    // has no saved version and stays visible.
+    let saved_by_id: HashMap<&str, &Family> = saved_families
+        .iter()
+        .map(|f| (f.family_id.as_str(), f))
+        .collect();
+    let filtered: Vec<Family> = families
+        .iter()
+        .filter(|f| {
+            saved_by_id.get(f.family_id.as_str()).is_none_or(|saved| {
+                let others = household_names
+                    .get(&saved.family_id)
+                    .map_or("", String::as_str);
+                filter.matches(saved, others)
+            })
+        })
+        .cloned()
+        .collect();
+    let total_count = families.len();
+    let filtering = filter.is_filtering();
+    let route_options = distinct_values(saved_families.iter().map(|f| f.mail_route.as_str()));
+    let city_options = distinct_values(saved_families.iter().map(|f| f.city.as_str()));
+
+    let sorted_families = sort_families(&filtered, &sort);
+    let visible_ids: HashSet<String> = sorted_families.iter().map(|f| f.family_id.clone()).collect();
+
+    // Changing the search or filters clears the selection, so rows that are
+    // no longer shown can't be deleted by accident.
+    let set_filter = {
+        let filter = filter.clone();
+        let selected = selected.clone();
+        Callback::from(move |next: FamilyFilter| {
+            filter.set(next);
+            selected.set(HashSet::new());
+        })
+    };
+    let update_filter = |change: fn(&mut FamilyFilter, String)| {
+        let filter = filter.clone();
+        let set_filter = set_filter.clone();
+        move |value: String| {
+            let mut next = (*filter).clone();
+            change(&mut next, value);
+            set_filter.emit(next);
+        }
+    };
+    let on_search = {
+        let apply = update_filter(|f, v| f.query = v);
+        Callback::from(move |e: InputEvent| {
+            if let Some(input) = e.target_dyn_into::<web_sys::HtmlInputElement>() {
+                apply(input.value());
+            }
+        })
+    };
+    let on_clear_search = {
+        let apply = update_filter(|f, v| f.query = v);
+        Callback::from(move |_: MouseEvent| apply(String::new()))
+    };
+    let on_route = {
+        let apply = update_filter(|f, v| f.mail_route = (!v.is_empty()).then_some(v));
+        Callback::from(move |e: Event| {
+            if let Some(select) = e.target_dyn_into::<web_sys::HtmlSelectElement>() {
+                apply(select.value());
+            }
+        })
+    };
+    let on_city = {
+        let apply = update_filter(|f, v| f.city = (!v.is_empty()).then_some(v));
+        Callback::from(move |e: Event| {
+            if let Some(select) = e.target_dyn_into::<web_sys::HtmlSelectElement>() {
+                apply(select.value());
+            }
+        })
+    };
+    let on_clear_filters = {
+        let set_filter = set_filter.clone();
+        Callback::from(move |_: MouseEvent| set_filter.emit(FamilyFilter::default()))
+    };
 
     let dirty = *families != *saved_families;
     let some_checked = !(*selected).is_empty();
@@ -220,7 +313,15 @@ pub fn families_table(props: &FamiliesTableProps) -> Html {
         let mode = mode.clone();
 
         Callback::from(move |_: MouseEvent| {
-            let to_delete: Vec<String> = (*selected).iter().cloned().collect();
+            // Only rows that are selected and still shown.
+            let to_delete: Vec<String> = (*selected)
+                .iter()
+                .filter(|id| visible_ids.contains(*id))
+                .cloned()
+                .collect();
+            if to_delete.is_empty() {
+                return;
+            }
             let count = to_delete.len();
             let selected = selected.clone();
             let families = families.clone();
@@ -253,11 +354,12 @@ pub fn families_table(props: &FamiliesTableProps) -> Html {
                     return;
                 }
 
+                let deleted: HashSet<String> = to_delete.iter().cloned().collect();
                 match delete_families(to_delete).await {
                     Ok(()) => {
                         let remaining: Vec<Family> = (*families)
                             .iter()
-                            .filter(|m| !(*selected).contains(&m.family_id))
+                            .filter(|m| !deleted.contains(&m.family_id))
                             .cloned()
                             .collect();
                         families.set(remaining.clone());
@@ -398,7 +500,11 @@ pub fn families_table(props: &FamiliesTableProps) -> Html {
             <div class="works-table-toolbar">
                 <div class="works-table-toolbar-left">
                     <h3 class="works-table-title">{ "Family Records" }</h3>
-                    if !sorted_families.is_empty() {
+                    if filtering {
+                        <span class="works-table-count" role="status">
+                            { format!("Showing {} of {}", sorted_families.len(), total_count) }
+                        </span>
+                    } else if !sorted_families.is_empty() {
                         <span class="works-table-count">
                             { format!("{} record{}", sorted_families.len(),
                                 if sorted_families.len() == 1 { "" } else { "s" }) }
@@ -455,6 +561,97 @@ pub fn families_table(props: &FamiliesTableProps) -> Html {
                 </div>
             </div>
 
+            <div class="table-filters" role="search" aria-label="Search and filter households">
+                <label class="table-search">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24"
+                        fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                        stroke-linejoin="round" aria-hidden="true">
+                        <circle cx="11" cy="11" r="7"/>
+                        <path d="M20 20l-3.5-3.5"/>
+                    </svg>
+                    <input
+                        type="text"
+                        class="table-search-input"
+                        placeholder="Search names, family ID, phone, email, address"
+                        aria-label="Search households"
+                        autocomplete="off"
+                        spellcheck="false"
+                        value={ filter.query.clone() }
+                        oninput={ on_search }
+                    />
+                    if !filter.query.is_empty() {
+                        <button class="alert-dismiss table-search-clear" aria-label="Clear search" onclick={ on_clear_search }>
+                            { "×" }
+                        </button>
+                    }
+                </label>
+
+                <div class="settings-theme-picker" role="group" aria-label="Membership">
+                    { for MembershipFilter::ALL.iter().map(|&option| {
+                        let filter = filter.clone();
+                        let set_filter = set_filter.clone();
+                        let active = filter.membership == option;
+                        html! {
+                            <button
+                                type="button"
+                                class={ classes!("theme-option", active.then_some("theme-option--active")) }
+                                aria-pressed={ active.to_string() }
+                                onclick={ Callback::from(move |_: MouseEvent| {
+                                    set_filter.emit(FamilyFilter { membership: option, ..(*filter).clone() });
+                                }) }
+                            >
+                                { if option == MembershipFilter::All { "All" } else { option.label() } }
+                            </button>
+                        }
+                    }) }
+                </div>
+
+                <div class="settings-theme-picker" role="group" aria-label="Status">
+                    { for StatusFilter::ALL.iter().map(|&option| {
+                        let filter = filter.clone();
+                        let set_filter = set_filter.clone();
+                        let active = filter.status == option;
+                        html! {
+                            <button
+                                type="button"
+                                class={ classes!("theme-option", active.then_some("theme-option--active")) }
+                                aria-pressed={ active.to_string() }
+                                onclick={ Callback::from(move |_: MouseEvent| {
+                                    set_filter.emit(FamilyFilter { status: option, ..(*filter).clone() });
+                                }) }
+                            >
+                                { if option == StatusFilter::All { "Any status" } else { option.label() } }
+                            </button>
+                        }
+                    }) }
+                </div>
+
+                <select class="input form-select table-filter-select" aria-label="Mail route" onchange={ on_route }>
+                    <option value="" selected={ filter.mail_route.is_none() }>{ "All routes" }</option>
+                    { for route_options.iter().map(|route| html! {
+                        <option value={ route.clone() } selected={ filter.mail_route.as_deref() == Some(route.as_str()) }>
+                            { format!("Route {route}") }
+                        </option>
+                    }) }
+                </select>
+
+                <select class="input form-select table-filter-select" aria-label="City" onchange={ on_city }>
+                    <option value="" selected={ filter.city.is_none() }>{ "All cities" }</option>
+                    { for city_options.iter().map(|city| html! {
+                        <option
+                            value={ city.clone() }
+                            selected={ filter.city.as_deref().is_some_and(|c| c.eq_ignore_ascii_case(city)) }
+                        >
+                            { city }
+                        </option>
+                    }) }
+                </select>
+
+                if filtering {
+                    <button class="btn btn-ghost btn-sm" onclick={ on_clear_filters.clone() }>{ "Clear" }</button>
+                }
+            </div>
+
             if let Some(err) = (*error).as_deref() {
                 <div class="works-table-error">
                     <ErrorIcon />
@@ -476,6 +673,12 @@ pub fn families_table(props: &FamiliesTableProps) -> Html {
                 if *initial_load {
                     <div class="works-table-empty">
                         <span class="works-table-empty-text">{ "Loading..." }</span>
+                    </div>
+                } else if sorted_families.is_empty() && filtering {
+                    <div class="works-table-empty works-table-empty--compact">
+                        <span class="works-table-empty-text">{ "No households match" }</span>
+                        <span class="works-table-empty-sub">{ "Try fewer words, or clear the filters." }</span>
+                        <button class="btn btn-secondary btn-sm" onclick={ on_clear_filters }>{ "Clear search and filters" }</button>
                     </div>
                 } else if sorted_families.is_empty() {
                     <div class="works-table-empty">
