@@ -351,7 +351,9 @@ mod tests {
 
     const BAPTISMS: &[u8] = b"FAMILY_ID,LAST_NAME,FIRST_NAME,DATE_BAPTISED,WITNESS,WHERE_BAPTISED,\r\n\
 0478,Rivera,Grace,06/15/2014,Elijah Turner,Main sanctuary,\r\n\
+0478,Rivera,Sam,07/01/2016,Grace Rivera,Main sanctuary,\r\n\
 0555,Stone,Lee,01/02/1990,,Creek,\r\n\
+,Visitor,Kay,08/20/2019,,Creek,\r\n\
 \r\n";
 
     const DEATHS: &[u8] = b"LAST_NAME,FIRST_NAME,YEAR_OF_DEATH,DAY_OF_DEATH,MON_OF_DEATH,MONTH_NBR,\r\n\
@@ -400,14 +402,36 @@ Reed,Bo,2026,15,Jan,1,\r\n\
     #[test]
     fn baptisms_and_deaths_import_once() {
         with_db(async |pool| {
+            import(&pool, MEMBERS, ImportFormat::Members).await;
+
+            // Two baptisms in household 0478, one for a household not in
+            // Eusebius yet (kept, with a note), one for a non-member.
             let p = shown(&pool, BAPTISMS, ImportFormat::Baptisms).await;
-            assert_eq!(p.new_count(), 2);
-            assert_eq!(p.rows.first().map(|r| r.detail.as_str()), Some("2014-06-15"));
+            assert_eq!(p.new_count(), 4);
+            let rows: Vec<_> = p.rows.iter().map(|r| (r.code.as_str(), r.detail.as_str(), r.warnings.len())).collect();
+            assert_eq!(
+                rows,
+                [("0478", "Grace Rivera", 0), ("0478", "Grace Rivera", 0), ("0555", "", 1), ("", "", 0)]
+            );
 
             let counts = import(&pool, BAPTISMS, ImportFormat::Baptisms).await;
-            assert_eq!(counts, Counts { imported: 2, existing: 0, no_household: 0 });
+            assert_eq!(counts, Counts { imported: 4, existing: 0, no_household: 0 });
+            let stored: Vec<(Option<String>, String)> =
+                sqlx::query_as("SELECT family_id, first_name FROM baptisms ORDER BY id")
+                    .fetch_all(&pool)
+                    .await
+                    .expect("baptisms");
+            assert_eq!(
+                stored,
+                [
+                    (Some("0478".to_string()), "Grace".to_string()),
+                    (Some("0478".to_string()), "Sam".to_string()),
+                    (Some("0555".to_string()), "Lee".to_string()),
+                    (None, "Kay".to_string()),
+                ]
+            );
             let again = import(&pool, BAPTISMS, ImportFormat::Baptisms).await;
-            assert_eq!(again.existing, 2);
+            assert_eq!(again, Counts { imported: 0, existing: 4, no_household: 0 });
 
             let p = shown(&pool, DEATHS, ImportFormat::Deaths).await;
             assert_eq!(p.rows.iter().map(|r| r.code.as_str()).collect::<Vec<_>>(), ["", ""]);

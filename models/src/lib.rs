@@ -106,26 +106,49 @@ fn today_string() -> String {
     chrono::Local::now().format("%Y-%m-%d").to_string()
 }
 
+/// A baptism. Several can belong to one household, and a baptism of
+/// someone who isn't a member has no family ID.
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
 #[cfg_attr(not(target_arch = "wasm32"), derive(sqlx::FromRow))]
 pub struct Baptism {
+    /// Assigned by the database; 0 for a baptism not saved yet.
+    #[serde(default)]
+    pub id: i64,
+    /// Optional link to a household ("" for none). Kept even when no
+    /// household has this ID yet, so it links once that household exists.
     pub family_id: String,
     pub last_name: String,
     pub first_name: String,
     pub date_baptized: String,
     pub witness: String,
     pub location: String,
+    /// Name of the linked household's head, when `family_id` matches one.
+    /// Filled in by `get_baptisms`; never stored.
+    #[serde(default)]
+    #[cfg_attr(not(target_arch = "wasm32"), sqlx(default))]
+    pub household_name: String,
+}
+
+impl Baptism {
+    /// An empty family ID, or a 4-digit one like the rest of Eusebius.
+    #[must_use]
+    pub fn family_id_is_valid(&self) -> bool {
+        let id = self.family_id.trim();
+        id.is_empty() || (id.len() == 4 && id.chars().all(|c| c.is_ascii_digit()))
+    }
 }
 
 impl Default for Baptism {
     fn default() -> Self {
         Self {
+            id: 0,
             family_id: String::new(),
             last_name: String::new(),
             first_name: String::new(),
             date_baptized: today_string(),
             witness: String::new(),
             location: String::new(),
+            household_name: String::new(),
         }
     }
 }

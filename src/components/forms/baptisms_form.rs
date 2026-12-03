@@ -22,12 +22,8 @@ async fn add_baptism(baptism: Baptism) -> Result<(), String> {
     Ok(())
 }
 
-fn is_valid_family_id(s: &str) -> bool {
-    s.len() == 4 && s.chars().all(|c| c.is_ascii_digit())
-}
-
 fn is_valid_baptism(b: &Baptism) -> bool {
-    is_valid_family_id(&b.family_id)
+    b.family_id_is_valid()
         && !b.first_name.trim().is_empty()
         && !b.last_name.trim().is_empty()
         && is_valid_date(&b.date_baptized)
@@ -124,17 +120,16 @@ pub fn baptisms_form(props: &BaptismsFormProps) -> Html {
                         type="text"
                         name="family_id"
                         class="form-input"
-                        placeholder="4-digit number"
+                        placeholder="Blank if not a member"
                         pattern=r"\d{4}"
                         autoComplete="off"
-                        minlength="4"
                         maxlength="4"
                         inputmode="numeric"
                         value={ new_baptism.family_id.clone() }
                         oninput={ handle_baptism_change.clone() }
                     />
                     <label htmlFor="family_id" class="form-label">
-                        {"Family ID"}
+                        {"Family ID (optional)"}
                     </label>
                 </div>
 
