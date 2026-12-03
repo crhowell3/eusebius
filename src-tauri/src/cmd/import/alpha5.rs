@@ -418,6 +418,8 @@ fn convert_baptism(row: &Row) -> Result<(Record, Vec<String>), String> {
 
     let baptism = Baptism {
         id: 0,
+        // Linked to the person afterwards, by family ID and name.
+        person_id: None,
         family_id,
         last_name,
         first_name,
