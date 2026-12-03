@@ -1321,6 +1321,9 @@ kbd {
     flex: 1;
     overflow: auto;
     max-height: 440px;
+    /* Room for the scrollbar is always kept, so columns don't shift
+       sideways when the row count makes it appear or disappear. */
+    scrollbar-gutter: stable;
 }
 
 .works-table,
@@ -2350,8 +2353,29 @@ kbd {
     margin-left: 0;
 }
 .table-filter-select {
-    width: auto;
-    min-width: 130px;
+    width: 150px;
     height: var(--control-height-sm);
     font-size: var(--text-xs);
+}
+/* Fixed-width count with even digits, so "214 records" and
+   "Showing 12 of 214" take the same space. */
+.table-count {
+    min-width: 19ch;
+    font-variant-numeric: tabular-nums;
+}
+/* Keeps a control's space without showing it. */
+.is-placeholder {
+    visibility: hidden;
+}
+/* The household list keeps one height whatever the search returns, so
+   the spouse and children panes below never move. Empty and loading
+   states fill the same box. */
+.member-table-pane .works-table-body {
+    flex: 0 0 440px; /* plain `height` loses to the card's flex layout */
+    height: 440px;
+    max-height: none;
+}
+.member-table-pane .works-table-empty {
+    height: 100%;
+    min-height: 0;
 }
