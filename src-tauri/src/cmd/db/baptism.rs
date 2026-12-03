@@ -1,7 +1,7 @@
 //! Baptisms, each with its own ID.
 //!
 //! A member's baptism is linked to the
-//! person (`person_id`, migration 0003) and takes their family ID and name;
+//! person (`person_id`) and takes their family ID and name;
 //! someone who isn't a member has no link and their name is typed in.
 //! Each person has at most one baptism.
 
@@ -22,9 +22,9 @@ fn pool(app: &tauri::AppHandle) -> Result<SqlitePool, String> {
 
 /// Links unlinked baptisms to the person with the same family ID and name.
 ///
-/// Never gives a person two baptisms. Same statement as migration 0003;
-/// run again after imports, since an Alpha 5 Baptisms file may be imported
-/// before the Members or Children it refers to.
+/// Never gives a person two baptisms. Run after every import, since an
+/// Alpha 5 Baptisms file may be imported before the Members or Children it
+/// refers to.
 pub const LINK_BAPTISMS: &str = "
 UPDATE baptisms
 SET person_id = (
@@ -242,8 +242,7 @@ mod tests {
             (2, '0478', 'child', 'Sam', 'Rivera'),
             (3, '0209', 'head', 'Elijah', 'Turner');";
 
-    /// An in-memory database with the first `count` migrations, or all.
-    async fn database(count: Option<usize>) -> SqlitePool {
+    async fn database() -> SqlitePool {
         let pool = sqlx::sqlite::SqlitePoolOptions::new()
             .max_connections(1)
             .connect("sqlite::memory:")
@@ -253,11 +252,7 @@ mod tests {
             .execute(&pool)
             .await
             .expect("foreign keys");
-        let mut migrator: Migrator = sqlx::migrate!("./migrations");
-        if let Some(count) = count {
-            migrator.migrations =
-                std::borrow::Cow::Owned(migrator.migrations.iter().take(count).cloned().collect());
-        }
+        let migrator: Migrator = sqlx::migrate!("./migrations");
         migrator.run(&pool).await.expect("migrate");
         pool
     }
@@ -281,54 +276,41 @@ mod tests {
     }
 
     #[test]
-    fn upgrading_keeps_every_baptism_and_allows_more_per_family() {
+    fn several_baptisms_per_household_and_none_for_non_members() {
         tauri::async_runtime::block_on(async {
-            let pool = database(Some(1)).await;
+            let pool = database().await;
+            sqlx::raw_sql(HOUSEHOLDS).execute(&pool).await.expect("households");
             sqlx::raw_sql(
-                "INSERT INTO families (family_id, mail_route, first_name, last_name, date_of_birth,
-                    anniversary_month, anniversary_day, home_phone, cell_phone, work_phone,
-                    address, city, state, zip, email_address)
-                 VALUES ('0478', '000', 'Grace', 'Rivera', '', '', '', '', '', '', '', '', '', '', '');
-                 INSERT INTO baptisms (family_id, last_name, first_name, date_baptized, witness, location) VALUES
-                    ('0478', 'Rivera', 'Grace', '2014-06-15', 'Elijah Turner', 'Main sanctuary'),
-                    ('0209', 'Turner', 'Ada', '2010-01-02', 'Ruth', 'Creek');",
-            )
-            .execute(&pool)
-            .await
-            .expect("seed old schema");
-
-            let migrator: Migrator = sqlx::migrate!("./migrations");
-            migrator.run(&pool).await.expect("upgrade");
-
-            let kept: Vec<(i64, Option<String>, String, String, String)> = sqlx::query_as(
-                "SELECT id, family_id, first_name, witness, location FROM baptisms ORDER BY id",
-            )
-            .fetch_all(&pool)
-            .await
-            .expect("baptisms");
-            assert_eq!(
-                kept,
-                [
-                    (1, Some("0478".into()), "Grace".into(), "Elijah Turner".into(), "Main sanctuary".into()),
-                    (2, Some("0209".into()), "Ada".into(), "Ruth".into(), "Creek".into()),
-                ]
-            );
-
-            sqlx::raw_sql(
-                "INSERT INTO baptisms (family_id, last_name, first_name, date_baptized)
-                 VALUES ('0478', 'Rivera', 'Sam', '2016-07-01'), (NULL, 'Visitor', 'Kay', '2019-08-20');",
+                "INSERT INTO baptisms (family_id, last_name, first_name, date_baptized) VALUES
+                    ('0478', 'Rivera', 'Grace', '2014-06-15'),
+                    ('0478', 'Rivera', 'Sam', '2016-07-01'),
+                    (NULL, 'Visitor', 'Kay', '2019-08-20');",
             )
             .execute(&pool)
             .await
             .expect("several per family, and none");
-            assert_eq!(list(&pool).await.expect("list").len(), 4);
+
+            let shown: Vec<(String, String, String)> = list(&pool)
+                .await
+                .expect("list")
+                .into_iter()
+                .map(|b| (b.first_name, b.family_id, b.household_name))
+                .collect();
+            assert_eq!(
+                shown,
+                [
+                    ("Grace".into(), "0478".into(), "Grace Rivera".into()),
+                    ("Sam".into(), "0478".into(), "Grace Rivera".into()),
+                    ("Kay".into(), String::new(), String::new()),
+                ]
+            );
         });
     }
 
     #[test]
-    fn upgrading_links_existing_baptisms_to_people_once_each() {
+    fn unlinked_baptisms_link_to_people_by_name_once_each() {
         tauri::async_runtime::block_on(async {
-            let pool = database(Some(2)).await;
+            let pool = database().await;
             sqlx::raw_sql(HOUSEHOLDS).execute(&pool).await.expect("households");
             sqlx::raw_sql(
                 "INSERT INTO baptisms (family_id, last_name, first_name, date_baptized) VALUES
@@ -339,10 +321,10 @@ mod tests {
             )
             .execute(&pool)
             .await
-            .expect("baptisms before 0003");
+            .expect("unlinked baptisms, as an import leaves them");
 
-            let migrator: Migrator = sqlx::migrate!("./migrations");
-            migrator.run(&pool).await.expect("upgrade to 0003");
+            link_baptisms(&pool).await.expect("link");
+            link_baptisms(&pool).await.expect("linking again changes nothing");
 
             let links: Vec<(String, Option<i64>)> =
                 sqlx::query_as("SELECT first_name, person_id FROM baptisms ORDER BY id")
@@ -370,7 +352,7 @@ mod tests {
     #[test]
     fn a_member_is_baptized_once_and_a_visitor_by_name() {
         tauri::async_runtime::block_on(async {
-            let pool = database(None).await;
+            let pool = database().await;
             sqlx::raw_sql(HOUSEHOLDS).execute(&pool).await.expect("households");
 
             assert_eq!(candidates(&pool).await.expect("candidates").len(), 3);

@@ -87,7 +87,9 @@ fn summary_text(s: &ImportSummary) -> String {
 
 fn status_badge(status: ImportStatus) -> Html {
     match status {
-        ImportStatus::New => html! { <span class="family-badge family-badge--yes">{ "New" }</span> },
+        ImportStatus::New => {
+            html! { <span class="family-badge family-badge--yes">{ "New" }</span> }
+        }
         ImportStatus::AlreadyExists => {
             html! { <span class="family-badge family-badge--no">{ "Already in Eusebius" }</span> }
         }
@@ -357,7 +359,7 @@ pub fn import_tab() -> Html {
             <section class="backup-header-card">
                 <div class="backup-header">
                     <div>
-                        <h2 class="backup-title">{ "Import from Alpha 5" }</h2>
+                        <h2 class="backup-title">{ "Import from Alpha" }</h2>
                         <p class="backup-subtitle">
                             { "Choose which table the export came from, then pick the .asc file. \
                                You'll see what will be imported before anything changes." }

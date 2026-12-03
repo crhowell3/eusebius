@@ -71,7 +71,8 @@ pub fn baptisms_form(props: &BaptismsFormProps) -> Html {
         Callback::from(move |()| {
             let candidates = candidates.clone();
             spawn_local(async move {
-                if let Ok(list) = fetch_records::<BaptismCandidate>("get_baptism_candidates").await {
+                if let Ok(list) = fetch_records::<BaptismCandidate>("get_baptism_candidates").await
+                {
                     candidates.set(list);
                 }
             });
@@ -151,7 +152,11 @@ pub fn baptisms_form(props: &BaptismsFormProps) -> Html {
                 }
                 "ArrowUp" if len > 0 => {
                     e.prevent_default();
-                    active.set(active_index.checked_sub(1).unwrap_or_else(|| len.saturating_sub(1)));
+                    active.set(
+                        active_index
+                            .checked_sub(1)
+                            .unwrap_or_else(|| len.saturating_sub(1)),
+                    );
                 }
                 "Enter" => {
                     if let Some(c) = matches.get(active_index) {
@@ -201,7 +206,9 @@ pub fn baptisms_form(props: &BaptismsFormProps) -> Html {
         let load_candidates = load_candidates.clone();
         let to_submit = to_submit.clone();
         Callback::from(move |_: MouseEvent| {
-            let Some(baptism) = to_submit.clone() else { return };
+            let Some(baptism) = to_submit.clone() else {
+                return;
+            };
             let form_error = form_error.clone();
             let new_baptism = new_baptism.clone();
             let chosen = chosen.clone();
@@ -273,7 +280,7 @@ pub fn baptisms_form(props: &BaptismsFormProps) -> Html {
                 </div>
                 <div class="person-results" id="baptism-person-results" role="listbox" aria-label="Members without a baptism record">
                     if candidates.is_empty() {
-                        <div class="person-results-empty">{ "Everyone in Eusebius already has a baptism record." }</div>
+                        <div class="person-results-empty">{ "Every member record has an associated baptism record." }</div>
                     } else if matches.is_empty() {
                         <div class="person-results-empty">{ "No one without a baptism record matches." }</div>
                     } else {
@@ -348,7 +355,7 @@ pub fn baptisms_form(props: &BaptismsFormProps) -> Html {
                         aria-pressed={ (*who == Who::NotMember).to_string() }
                         onclick={ set_who(Who::NotMember) }
                     >
-                        { "Not a member" }
+                        { "Non-member" }
                     </button>
                 </div>
 
