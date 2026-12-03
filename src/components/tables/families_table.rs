@@ -114,8 +114,6 @@ pub fn families_table(props: &FamiliesTableProps) -> Html {
     let mode = use_state(|| TableMode::View);
     let saving = use_state(|| false);
     let filter = use_state(FamilyFilter::default);
-    // Family ID to the names of the rest of the household (spouse, children),
-    // so searching for them finds the household.
     let household_names = use_state(HashMap::<String, String>::new);
 
     {
@@ -155,9 +153,6 @@ pub fn families_table(props: &FamiliesTableProps) -> Html {
         });
     }
 
-    // Filter on the saved values, so a row being edited doesn't disappear
-    // when an edit stops it matching. A row whose family ID was just edited
-    // has no saved version and stays visible.
     let saved_by_id: HashMap<&str, &Family> = saved_families
         .iter()
         .map(|f| (f.family_id.as_str(), f))
@@ -176,11 +171,13 @@ pub fn families_table(props: &FamiliesTableProps) -> Html {
         .collect();
     let total_count = families.len();
     let filtering = filter.is_filtering();
-    let route_options = distinct_values(saved_families.iter().map(|f| f.mail_route.as_str()));
     let city_options = distinct_values(saved_families.iter().map(|f| f.city.as_str()));
 
     let sorted_families = sort_families(&filtered, &sort);
-    let visible_ids: HashSet<String> = sorted_families.iter().map(|f| f.family_id.clone()).collect();
+    let visible_ids: HashSet<String> = sorted_families
+        .iter()
+        .map(|f| f.family_id.clone())
+        .collect();
 
     // Changing the search or filters clears the selection, so rows that are
     // no longer shown can't be deleted by accident.
@@ -212,14 +209,6 @@ pub fn families_table(props: &FamiliesTableProps) -> Html {
     let on_clear_search = {
         let apply = update_filter(|f, v| f.query = v);
         Callback::from(move |_: MouseEvent| apply(String::new()))
-    };
-    let on_route = {
-        let apply = update_filter(|f, v| f.mail_route = (!v.is_empty()).then_some(v));
-        Callback::from(move |e: Event| {
-            if let Some(select) = e.target_dyn_into::<web_sys::HtmlSelectElement>() {
-                apply(select.value());
-            }
-        })
     };
     let on_city = {
         let apply = update_filter(|f, v| f.city = (!v.is_empty()).then_some(v));
@@ -500,16 +489,13 @@ pub fn families_table(props: &FamiliesTableProps) -> Html {
             <div class="works-table-toolbar">
                 <div class="works-table-toolbar-left">
                     <h3 class="works-table-title">{ "Family Records" }</h3>
-                    if filtering {
-                        <span class="works-table-count" role="status">
+                    <span class="works-table-count table-count" role="status">
+                        if filtering {
                             { format!("Showing {} of {}", sorted_families.len(), total_count) }
-                        </span>
-                    } else if !sorted_families.is_empty() {
-                        <span class="works-table-count">
-                            { format!("{} record{}", sorted_families.len(),
-                                if sorted_families.len() == 1 { "" } else { "s" }) }
-                        </span>
-                    }
+                        } else {
+                            { format!("{} record{}", total_count, if total_count == 1 { "" } else { "s" }) }
+                        }
+                    </span>
 
                     if is_edit {
                         <span class="works-mode-badge works-mode-badge--edit">
@@ -579,11 +565,16 @@ pub fn families_table(props: &FamiliesTableProps) -> Html {
                         value={ filter.query.clone() }
                         oninput={ on_search }
                     />
-                    if !filter.query.is_empty() {
-                        <button class="alert-dismiss table-search-clear" aria-label="Clear search" onclick={ on_clear_search }>
-                            { "×" }
-                        </button>
-                    }
+                    <button
+                        class={ classes!("alert-dismiss", "table-search-clear", filter.query.is_empty().then_some("is-placeholder")) }
+                        aria-label="Clear search"
+                        aria-hidden={ filter.query.is_empty().then_some("true") }
+                        tabindex={ filter.query.is_empty().then_some("-1") }
+                        disabled={ filter.query.is_empty() }
+                        onclick={ on_clear_search }
+                    >
+                        { "×" }
+                    </button>
                 </label>
 
                 <div class="settings-theme-picker" role="group" aria-label="Membership">
@@ -626,15 +617,6 @@ pub fn families_table(props: &FamiliesTableProps) -> Html {
                     }) }
                 </div>
 
-                <select class="input form-select table-filter-select" aria-label="Mail route" onchange={ on_route }>
-                    <option value="" selected={ filter.mail_route.is_none() }>{ "All routes" }</option>
-                    { for route_options.iter().map(|route| html! {
-                        <option value={ route.clone() } selected={ filter.mail_route.as_deref() == Some(route.as_str()) }>
-                            { format!("Route {route}") }
-                        </option>
-                    }) }
-                </select>
-
                 <select class="input form-select table-filter-select" aria-label="City" onchange={ on_city }>
                     <option value="" selected={ filter.city.is_none() }>{ "All cities" }</option>
                     { for city_options.iter().map(|city| html! {
@@ -647,9 +629,15 @@ pub fn families_table(props: &FamiliesTableProps) -> Html {
                     }) }
                 </select>
 
-                if filtering {
-                    <button class="btn btn-ghost btn-sm" onclick={ on_clear_filters.clone() }>{ "Clear" }</button>
-                }
+                <button
+                    class={ classes!("btn", "btn-ghost", "btn-sm", (!filtering).then_some("is-placeholder")) }
+                    aria-hidden={ (!filtering).then_some("true") }
+                    tabindex={ (!filtering).then_some("-1") }
+                    disabled={ !filtering }
+                    onclick={ on_clear_filters.clone() }
+                >
+                    { "Clear" }
+                </button>
             </div>
 
             if let Some(err) = (*error).as_deref() {
