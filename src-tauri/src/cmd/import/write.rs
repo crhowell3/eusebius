@@ -73,6 +73,10 @@ pub async fn insert_entries(pool: &SqlitePool, entries: &[Entry]) -> Result<Coun
         *counter = counter.saturating_add(1);
     }
 
+    // Link baptisms to people by family ID and name. Covers baptisms just
+    // imported, and older ones whose person was only now imported.
+    crate::cmd::db::baptism::link_baptisms(&mut *tx).await?;
+
     tx.commit().await?;
     Ok(counts)
 }

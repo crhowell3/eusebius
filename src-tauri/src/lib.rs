@@ -77,6 +77,7 @@ pub fn run() -> tauri::Result<()> {
             // Baptisms
             db::baptism::add_baptism,
             db::baptism::get_baptisms,
+            db::baptism::get_baptism_candidates,
             db::baptism::delete_baptisms,
             db::baptism::update_baptism,
             // Deaths

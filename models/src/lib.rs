@@ -114,6 +114,11 @@ pub struct Baptism {
     /// Assigned by the database; 0 for a baptism not saved yet.
     #[serde(default)]
     pub id: i64,
+    /// The baptized person, when they're in Eusebius (a head, spouse or
+    /// child). `None` for someone who isn't a member. When set, the
+    /// family ID and names come from that person.
+    #[serde(default)]
+    pub person_id: Option<i64>,
     /// Optional link to a household ("" for none). Kept even when no
     /// household has this ID yet, so it links once that household exists.
     pub family_id: String,
@@ -129,19 +134,11 @@ pub struct Baptism {
     pub household_name: String,
 }
 
-impl Baptism {
-    /// An empty family ID, or a 4-digit one like the rest of Eusebius.
-    #[must_use]
-    pub fn family_id_is_valid(&self) -> bool {
-        let id = self.family_id.trim();
-        id.is_empty() || (id.len() == 4 && id.chars().all(|c| c.is_ascii_digit()))
-    }
-}
-
 impl Default for Baptism {
     fn default() -> Self {
         Self {
             id: 0,
+            person_id: None,
             family_id: String::new(),
             last_name: String::new(),
             first_name: String::new(),
@@ -455,6 +452,42 @@ pub struct Person {
     pub role: String,
     pub first_name: String,
     pub last_name: String,
+}
+
+/// Someone in a household who has no baptism record yet, offered when
+/// recording a member's baptism.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(sqlx::FromRow))]
+pub struct BaptismCandidate {
+    pub person_id: i64,
+    pub family_id: String,
+    pub first_name: String,
+    pub last_name: String,
+    /// "head", "spouse" or "child".
+    pub role: String,
+    /// The head of household's name.
+    pub household_name: String,
+}
+
+impl BaptismCandidate {
+    #[must_use]
+    pub fn name(&self) -> String {
+        format!("{} {}", self.first_name.trim(), self.last_name.trim())
+    }
+
+    /// Whether every word of `query` appears in the name, family ID or
+    /// household name (ignoring case).
+    #[must_use]
+    pub fn matches(&self, query: &str) -> bool {
+        let haystack = format!(
+            "{} {} {} {}",
+            self.first_name, self.last_name, self.family_id, self.household_name
+        )
+        .to_lowercase();
+        query
+            .split_whitespace()
+            .all(|word| haystack.contains(&word.to_lowercase()))
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize, PartialEq, Default)]

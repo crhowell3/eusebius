@@ -433,6 +433,34 @@ Reed,Bo,2026,15,Jan,1,\r\n\
             let again = import(&pool, BAPTISMS, ImportFormat::Baptisms).await;
             assert_eq!(again, Counts { imported: 0, existing: 4, no_household: 0 });
 
+            // Grace is a household head, so her baptism links to her.
+            let linked = |pool: SqlitePool| async move {
+                sqlx::query_as::<_, (String, bool)>(
+                    "SELECT first_name, person_id IS NOT NULL FROM baptisms ORDER BY id",
+                )
+                .fetch_all(&pool)
+                .await
+                .expect("links")
+            };
+            assert_eq!(
+                linked(pool.clone()).await,
+                [
+                    ("Grace".to_string(), true),
+                    ("Sam".to_string(), false),
+                    ("Lee".to_string(), false),
+                    ("Kay".to_string(), false),
+                ]
+            );
+
+            // Sam's baptism links once Sam is imported as a child.
+            let sam: &[u8] = b"FAMILY_ID,LAST_NAME,FIRST_NAME,GROUP,MBR,ACTIVE,CELL,DOB,BIRTH_MONTH,BIRTH_MONTH_NBR,BIRTH_DAY,EMAIL_ADDRESS,EMAIL_BULLETIN,MONTH_NUMBER,\r\n\
+0478,Rivera,Sam,,T,T,,,,,,,F,,\r\n";
+            import(&pool, sam, ImportFormat::Children).await;
+            assert_eq!(
+                linked(pool.clone()).await.iter().filter(|(_, l)| *l).count(),
+                2
+            );
+
             let p = shown(&pool, DEATHS, ImportFormat::Deaths).await;
             assert_eq!(p.rows.iter().map(|r| r.code.as_str()).collect::<Vec<_>>(), ["", ""]);
             let counts = import(&pool, DEATHS, ImportFormat::Deaths).await;

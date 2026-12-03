@@ -515,7 +515,6 @@ pub fn baptisms_table(props: &BaptismsTableProps) -> Html {
                                     }
                                 };
 
-                                let on_change_family_id = make_field_callback("family_id");
                                 let on_change_last_name = make_field_callback("last_name");
                                 let on_change_first_name = make_field_callback("first_name");
                                 let on_change_date_baptized = make_field_callback("date_baptized");
@@ -544,18 +543,7 @@ pub fn baptisms_table(props: &BaptismsTableProps) -> Html {
                                             </td>
                                         } } else { html! {} } }
                                         <td class="works-table-td">
-                                            if is_edit {
-                                                <input
-                                                    type="text"
-                                                    class="cell-input"
-                                                    maxlength="4"
-                                                    inputmode="numeric"
-                                                    placeholder="None"
-                                                    aria-label="Family ID"
-                                                    value={ b.family_id.clone() }
-                                                    oninput={ on_change_family_id }
-                                                />
-                                            } else if b.family_id.is_empty() {
+                                            if b.family_id.is_empty() {
                                                 <span class="cell-empty">{ "None" }</span>
                                             } else {
                                                 <span class="works-table-code-badge">
@@ -574,11 +562,13 @@ pub fn baptisms_table(props: &BaptismsTableProps) -> Html {
                                         </td>
                                         <td class="works-table-td">
                                             {
-                                                if is_edit {
+                                                // A member's name is edited on their household.
+                                                if is_edit && b.person_id.is_none() {
                                                     html! {
                                                         <input
                                                             type="text"
                                                             class="cell-input"
+                                                            aria-label="Last name"
                                                             value={ b.last_name.clone() }
                                                             oninput={ on_change_last_name }
                                                         />
@@ -592,11 +582,12 @@ pub fn baptisms_table(props: &BaptismsTableProps) -> Html {
                                         </td>
                                         <td class="works-table-td">
                                             {
-                                                if is_edit {
+                                                if is_edit && b.person_id.is_none() {
                                                     html! {
                                                         <input
                                                             type="text"
                                                             class="cell-input"
+                                                            aria-label="First name"
                                                             value={ b.first_name.clone() }
                                                             oninput={ on_change_first_name }
                                                         />
