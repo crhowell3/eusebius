@@ -33,6 +33,7 @@ pub struct BackupInfo {
 ///
 /// Returns an error if the backup directory does not exist or the list of backups cannot be read.
 #[tauri::command]
+#[tracing::instrument(skip_all, err)]
 pub async fn list_backups(app: tauri::AppHandle) -> Result<Vec<BackupInfo>, String> {
     let dir = backup_dir(&app)?;
 
@@ -70,6 +71,7 @@ pub async fn list_backups(app: tauri::AppHandle) -> Result<Vec<BackupInfo>, Stri
 ///
 /// Returns an error if the database file does not exist or the backup fails.
 #[tauri::command]
+#[tracing::instrument(skip_all, err)]
 pub async fn create_backup(app: tauri::AppHandle, max_backups: u32) -> Result<String, String> {
     let src = db_path(&app)?;
     let dir = backup_dir(&app)?;
@@ -85,14 +87,19 @@ pub async fn create_backup(app: tauri::AppHandle, max_backups: u32) -> Result<St
 
     let wal = src.with_extension("db-wal");
     let shm = src.with_extension("db-shm");
-    if wal.exists() {
-        fs::copy(&wal, dest.with_extension("db-wal")).ok();
+    if wal.exists()
+        && let Err(e) = fs::copy(&wal, dest.with_extension("db-wal"))
+    {
+        tracing::warn!("backup {filename}: couldn't copy the -wal file: {e}");
     }
-    if shm.exists() {
-        fs::copy(&shm, dest.with_extension("db-shm")).ok();
+    if shm.exists()
+        && let Err(e) = fs::copy(&shm, dest.with_extension("db-shm"))
+    {
+        tracing::warn!("backup {filename}: couldn't copy the -shm file: {e}");
     }
 
     prune_backups(&dir, max_backups)?;
+    tracing::info!(%filename, max_backups, "backup created");
 
     Ok(filename)
 }
@@ -101,6 +108,7 @@ pub async fn create_backup(app: tauri::AppHandle, max_backups: u32) -> Result<St
 ///
 /// Returns an error if the filename is invalid or the backup file does not exist.
 #[tauri::command]
+#[tracing::instrument(skip_all, err)]
 pub async fn delete_backup(app: tauri::AppHandle, filename: String) -> Result<(), String> {
     if !filename.starts_with("backup_")
         || !has_db_extension(&filename)
@@ -134,6 +142,7 @@ fn prune_backups(dir: &PathBuf, max_backups: u32) -> Result<(), String> {
     let excess = entries.len().saturating_sub(max_backups);
 
     for oldest in entries.iter().take(excess) {
+        tracing::info!(filename = %oldest, "removing old backup");
         let path = dir.join(oldest);
         fs::remove_file(&path).ok();
         fs::remove_file(path.with_extension("db-wal")).ok();

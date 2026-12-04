@@ -9,6 +9,7 @@ use super::DbState;
 ///
 /// Returns an error if the deaths cannot be retrieved.
 #[tauri::command]
+#[tracing::instrument(skip_all, err)]
 pub async fn get_deaths(app: tauri::AppHandle) -> Result<Vec<Death>, String> {
     let pool = app
         .try_state::<DbState>()
@@ -26,6 +27,7 @@ pub async fn get_deaths(app: tauri::AppHandle) -> Result<Vec<Death>, String> {
 ///
 /// Returns an error if the death cannot be added.
 #[tauri::command]
+#[tracing::instrument(skip_all, err)]
 pub async fn add_death(app: tauri::AppHandle, death: Death) -> Result<(), String> {
     let pool = app
         .try_state::<DbState>()
@@ -51,6 +53,7 @@ pub async fn add_death(app: tauri::AppHandle, death: Death) -> Result<(), String
 ///
 /// Returns an error if the death cannot be updated.
 #[tauri::command]
+#[tracing::instrument(skip_all, err)]
 pub async fn update_death(app: tauri::AppHandle, death: Death) -> Result<(), String> {
     let pool = app
         .try_state::<DbState>()
@@ -74,6 +77,7 @@ pub async fn update_death(app: tauri::AppHandle, death: Death) -> Result<(), Str
 ///
 /// Returns an error if the deaths cannot be deleted.
 #[tauri::command]
+#[tracing::instrument(skip_all, fields(death_ids = death_ids.len()), err)]
 pub async fn delete_deaths(app: tauri::AppHandle, death_ids: Vec<i64>) -> Result<(), String> {
     if death_ids.is_empty() {
         return Ok(());

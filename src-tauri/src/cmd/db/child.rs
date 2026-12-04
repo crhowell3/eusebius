@@ -9,6 +9,7 @@ use super::DbState;
 ///
 /// Returns an error if the children cannot be retrieved.
 #[tauri::command]
+#[tracing::instrument(skip_all, err)]
 pub async fn get_children_by_family(
     app: tauri::AppHandle,
     family_id: String,
@@ -35,6 +36,7 @@ pub async fn get_children_by_family(
 ///
 /// Returns an error if the child cannot be added or updated.
 #[tauri::command]
+#[tracing::instrument(skip_all, err)]
 pub async fn add_or_update_child(app: tauri::AppHandle, child: Child) -> Result<Child, String> {
     let pool = app
         .try_state::<DbState>()
@@ -123,6 +125,7 @@ pub async fn add_or_update_child(app: tauri::AppHandle, child: Child) -> Result<
 ///
 /// Returns an error if the children cannot be deleted.
 #[tauri::command]
+#[tracing::instrument(skip_all, fields(child_ids = child_ids.len()), err)]
 pub async fn delete_children(app: tauri::AppHandle, child_ids: Vec<i64>) -> Result<(), String> {
     if child_ids.is_empty() {
         return Ok(());

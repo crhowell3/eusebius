@@ -31,6 +31,7 @@ const MAX_FILE_BYTES: u64 = 20 * 1024 * 1024;
 
 /// Opens a file picker for an Alpha 5 export. `None` if the user cancels.
 #[tauri::command]
+#[tracing::instrument(skip_all)]
 pub async fn pick_import_file(app: tauri::AppHandle) -> Option<String> {
     let (tx, rx) = std::sync::mpsc::channel();
     app.dialog()
@@ -54,6 +55,7 @@ pub async fn pick_import_file(app: tauri::AppHandle) -> Option<String> {
 ///
 /// Returns an error if the file can't be read or isn't that kind of export.
 #[tauri::command]
+#[tracing::instrument(skip_all, err)]
 pub async fn preview_alpha5_import(
     app: tauri::AppHandle,
     path: String,
@@ -73,6 +75,7 @@ pub async fn preview_alpha5_import(
 /// Returns an error if the file can't be read, the backup fails, or the
 /// database rejects the import (in which case nothing is imported).
 #[tauri::command]
+#[tracing::instrument(skip_all, err)]
 pub async fn run_alpha5_import(
     app: tauri::AppHandle,
     path: String,
@@ -89,6 +92,16 @@ pub async fn run_alpha5_import(
     let counts = insert_entries(&pool, &parsed.entries)
         .await
         .map_err(|e| format!("Import failed and nothing was changed: {e}"))?;
+
+    tracing::info!(
+        format = format.label(),
+        imported = counts.imported,
+        already_there = counts.existing,
+        no_household = counts.no_household,
+        problem_lines = parsed.problems.len(),
+        %backup_file,
+        "Alpha 5 import finished"
+    );
 
     Ok(ImportSummary {
         format,
