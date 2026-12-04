@@ -164,6 +164,7 @@ async fn candidates(pool: &SqlitePool) -> Result<Vec<BaptismCandidate>, sqlx::Er
 ///
 /// Returns an error if the baptisms cannot be retrieved.
 #[tauri::command]
+#[tracing::instrument(skip_all, err)]
 pub async fn get_baptisms(app: tauri::AppHandle) -> Result<Vec<Baptism>, String> {
     list(&pool(&app)?).await.map_err(|e| e.to_string())
 }
@@ -174,6 +175,7 @@ pub async fn get_baptisms(app: tauri::AppHandle) -> Result<Vec<Baptism>, String>
 ///
 /// Returns an error if the list cannot be retrieved.
 #[tauri::command]
+#[tracing::instrument(skip_all, err)]
 pub async fn get_baptism_candidates(app: tauri::AppHandle) -> Result<Vec<BaptismCandidate>, String> {
     candidates(&pool(&app)?).await.map_err(|e| e.to_string())
 }
@@ -186,6 +188,7 @@ pub async fn get_baptism_candidates(app: tauri::AppHandle) -> Result<Vec<Baptism
 /// Returns an error if the person already has a baptism, no longer exists,
 /// a non-member's name is missing, or the baptism cannot be saved.
 #[tauri::command]
+#[tracing::instrument(skip_all, err)]
 pub async fn add_baptism(app: tauri::AppHandle, baptism: Baptism) -> Result<(), String> {
     add(&pool(&app)?, &baptism).await
 }
@@ -194,6 +197,7 @@ pub async fn add_baptism(app: tauri::AppHandle, baptism: Baptism) -> Result<(), 
 ///
 /// Returns an error if the baptism cannot be updated.
 #[tauri::command]
+#[tracing::instrument(skip_all, err)]
 pub async fn update_baptism(app: tauri::AppHandle, baptism: Baptism) -> Result<(), String> {
     update(&pool(&app)?, &baptism)
         .await
@@ -204,6 +208,7 @@ pub async fn update_baptism(app: tauri::AppHandle, baptism: Baptism) -> Result<(
 ///
 /// Returns an error if the baptisms cannot be deleted.
 #[tauri::command]
+#[tracing::instrument(skip_all, fields(ids = ids.len()), err)]
 pub async fn delete_baptisms(app: tauri::AppHandle, ids: Vec<i64>) -> Result<(), String> {
     if ids.is_empty() {
         return Ok(());

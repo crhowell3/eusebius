@@ -11,6 +11,7 @@ use super::DbState;
 ///
 /// Returns an error if the persons cannot be retrieved.
 #[tauri::command]
+#[tracing::instrument(skip_all, err)]
 pub async fn get_all_persons(app: tauri::AppHandle) -> Result<Vec<Person>, String> {
     let pool = app
         .try_state::<DbState>()
@@ -30,6 +31,7 @@ pub async fn get_all_persons(app: tauri::AppHandle) -> Result<Vec<Person>, Strin
 ///
 /// Returns an error if the persons cannot be retrieved.
 #[tauri::command]
+#[tracing::instrument(skip_all, err)]
 pub async fn get_persons_for_family(
     app: tauri::AppHandle,
     family_id: String,
@@ -60,6 +62,7 @@ pub async fn get_persons_for_family(
 ///
 /// Returns an error if the works cannot be retrieved.
 #[tauri::command]
+#[tracing::instrument(skip_all, err)]
 pub async fn get_works_for_person(
     app: tauri::AppHandle,
     person_id: i64,
@@ -92,6 +95,7 @@ pub async fn get_works_for_person(
 ///
 /// Returns an error if the persons cannot be retrieved.
 #[tauri::command]
+#[tracing::instrument(skip_all, err)]
 pub async fn get_persons_for_work(
     app: tauri::AppHandle,
     work_id: i64,
@@ -124,6 +128,7 @@ pub async fn get_persons_for_work(
 ///
 /// Returns an error if the works cannot be retrieved.
 #[tauri::command]
+#[tracing::instrument(skip_all, fields(work_ids = work_ids.len()), err)]
 pub async fn set_works_for_person(
     app: tauri::AppHandle,
     person_id: i64,

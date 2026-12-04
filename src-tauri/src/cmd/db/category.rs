@@ -9,6 +9,7 @@ use super::DbState;
 ///
 /// Returns an error if the categories cannot be retrieved.
 #[tauri::command]
+#[tracing::instrument(skip_all, err)]
 pub async fn get_categories(app: tauri::AppHandle) -> Result<Vec<Category>, String> {
     let pool = app
         .try_state::<DbState>()
@@ -30,6 +31,7 @@ pub async fn get_categories(app: tauri::AppHandle) -> Result<Vec<Category>, Stri
 ///
 /// Returns an error if the category cannot be added.
 #[tauri::command]
+#[tracing::instrument(skip_all, err)]
 pub async fn add_category(
     app: tauri::AppHandle,
     tag: String,
@@ -80,6 +82,7 @@ pub async fn add_category(
 ///
 /// Returns an error if the category cannot be updated.
 #[tauri::command]
+#[tracing::instrument(skip_all, err)]
 pub async fn update_category(
     app: tauri::AppHandle,
     id: i64,
@@ -125,6 +128,7 @@ pub async fn update_category(
 ///
 /// Returns an error if the categories cannot be deleted.
 #[tauri::command]
+#[tracing::instrument(skip_all, fields(ids = ids.len()), err)]
 pub async fn delete_categories(app: tauri::AppHandle, ids: Vec<i64>) -> Result<(), String> {
     if ids.is_empty() {
         return Ok(());

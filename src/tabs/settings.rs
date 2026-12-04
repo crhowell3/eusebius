@@ -160,6 +160,21 @@ pub fn settings_tab_body() -> Html {
         })
     };
 
+    let on_open_logs = {
+        let error = error.clone();
+        Callback::from(move |_: MouseEvent| {
+            let error = error.clone();
+            spawn_local(async move {
+                if let Err(e) = invoke("open_log_folder", JsValue::UNDEFINED).await {
+                    error
+                        .set(Some(e.as_string().unwrap_or_else(|| {
+                            "Couldn't open the log folder".to_string()
+                        })));
+                }
+            });
+        })
+    };
+
     if *loading {
         return html! {
             <div class="settings-root">
@@ -442,6 +457,29 @@ pub fn settings_tab_body() -> Html {
                                         <span class="settings-toggle-thumb" />
                                     </span>
                                 </label>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="settings-group">
+                    <div class="settings-group-header">
+                        <h3 class="settings-group-title">{ "Troubleshooting" }</h3>
+                    </div>
+
+                    <div class="settings-rows">
+                        <div class="settings-row">
+                            <div class="settings-row-label">
+                                <span class="settings-label">{ "Log Files" }</span>
+                                <span class="settings-description">
+                                    { "The log files keep track of all database actions each day, holding 14 days at a time.
+                                        If something goes wrong, send these logs to me@crhowell.com for troubleshooting." }
+                                </span>
+                            </div>
+                            <div class="settings-row-control">
+                                <button class="btn btn-secondary btn-sm" onclick={ on_open_logs }>
+                                    { "Open Log Folder" }
+                                </button>
                             </div>
                         </div>
                     </div>

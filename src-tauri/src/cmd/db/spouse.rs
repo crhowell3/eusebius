@@ -8,6 +8,7 @@ use super::DbState;
 ///
 /// Returns an error if the spouse cannot be retrieved.
 #[tauri::command]
+#[tracing::instrument(skip_all, err)]
 pub async fn get_spouse(
     app: tauri::AppHandle,
     family_id: String,
@@ -34,6 +35,7 @@ pub async fn get_spouse(
 ///
 /// Returns an error if the spouse cannot be saved.
 #[tauri::command]
+#[tracing::instrument(skip_all, err)]
 pub async fn save_spouse(app: tauri::AppHandle, spouse: Spouse) -> Result<(), String> {
     let pool = app
         .try_state::<DbState>()
