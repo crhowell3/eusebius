@@ -27,6 +27,7 @@ pub use works::*;
 ///
 /// Returns an error if the list of tables cannot be retrieved.
 #[tauri::command]
+#[tracing::instrument(skip_all, err)]
 pub async fn list_tables(app: tauri::AppHandle) -> Result<Vec<TableInfo>, String> {
     let pool = app
         .try_state::<DbState>()

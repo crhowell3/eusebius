@@ -1,8 +1,8 @@
-pub mod about;
 pub mod assignments;
 pub mod backups;
 pub mod baptisms;
 pub mod deaths;
+pub mod import;
 pub mod main_menu;
 pub mod members;
 pub mod print;
@@ -10,11 +10,11 @@ pub mod settings;
 pub mod view_tables;
 pub mod works;
 
-pub use about::AboutDialog;
 pub use assignments::AssignmentsTab;
 pub use backups::BackupsTabBody;
 pub use baptisms::BaptismsTabBody;
 pub use deaths::DeathTabBody;
+pub use import::ImportTab;
 pub use main_menu::MainMenu;
 pub use members::MemberTabBody;
 pub use print::PrintTab;

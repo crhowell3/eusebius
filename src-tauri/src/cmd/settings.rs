@@ -19,13 +19,19 @@ pub fn load_initial_settings(app: &tauri::AppHandle) -> AppSettings {
         .app_data_dir()
         .map_or_default(|d| d.join("settings.toml"));
 
-    if path.exists() {
-        fs::read_to_string(&path)
-            .ok()
-            .and_then(|s| toml::from_str::<AppSettings>(&s).ok())
-            .unwrap_or_default()
-    } else {
-        AppSettings::default()
+    if !path.exists() {
+        tracing::info!("no settings file yet; using defaults");
+        return AppSettings::default();
+    }
+    match fs::read_to_string(&path)
+        .map_err(|e| e.to_string())
+        .and_then(|s| toml::from_str::<AppSettings>(&s).map_err(|e| e.to_string()))
+    {
+        Ok(settings) => settings,
+        Err(e) => {
+            tracing::warn!(path = %path.display(), "settings file couldn't be read, using defaults: {e}");
+            AppSettings::default()
+        }
     }
 }
 
@@ -33,6 +39,7 @@ pub fn load_initial_settings(app: &tauri::AppHandle) -> AppSettings {
 ///
 /// Returns an error if the settings file cannot be read.
 #[tauri::command]
+#[tracing::instrument(skip_all, err)]
 pub fn load_settings(app: tauri::AppHandle) -> Result<AppSettings, String> {
     let path = settings_path(&app)?;
 
@@ -50,6 +57,7 @@ pub fn load_settings(app: tauri::AppHandle) -> Result<AppSettings, String> {
 ///
 /// Returns an error if the settings file cannot be written.
 #[tauri::command]
+#[tracing::instrument(skip_all, err)]
 pub fn save_settings(app: tauri::AppHandle, settings: AppSettings) -> Result<(), String> {
     let path = settings_path(&app)?;
 
@@ -69,6 +77,7 @@ pub fn save_settings(app: tauri::AppHandle, settings: AppSettings) -> Result<(),
 ///
 /// Returns an error if the webview rejects the zoom level.
 #[tauri::command]
+#[tracing::instrument(skip_all, err)]
 pub fn set_ui_scale(webview: tauri::Webview, scale: u32) -> Result<(), String> {
     webview
         .set_zoom(models::ui_scale_factor(scale))
@@ -79,6 +88,7 @@ pub fn set_ui_scale(webview: tauri::Webview, scale: u32) -> Result<(), String> {
 ///
 /// Returns an error if the settings file cannot be written.
 #[tauri::command]
+#[tracing::instrument(skip_all, err)]
 pub fn reset_settings(app: tauri::AppHandle) -> Result<AppSettings, String> {
     let defaults = AppSettings::default();
     save_settings(app, defaults.clone())?;

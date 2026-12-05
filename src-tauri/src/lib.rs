@@ -1,6 +1,7 @@
 pub mod cmd;
+pub mod logging;
 
-use crate::cmd::{DbState, backup, db, general, print, settings};
+use crate::cmd::{DbState, backup, db, general, import, print, settings};
 
 use tauri::Manager;
 
@@ -16,8 +17,23 @@ use tauri::Manager;
 pub fn run() -> tauri::Result<()> {
     tauri::Builder::default()
         .setup(|app| {
+            // Logging first, so everything after it (including a failed
+            // start) is recorded. If it can't start, the app still runs.
+            let log_dir = app.path().app_log_dir()?;
+            if let Err(e) = logging::init(&log_dir) {
+                eprintln!("Logging unavailable: {e}");
+            }
+
             let app_dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&app_dir)?;
+            tracing::info!(
+                version = env!("CARGO_PKG_VERSION"),
+                os = std::env::consts::OS,
+                arch = std::env::consts::ARCH,
+                data_dir = %app_dir.display(),
+                log_dir = %log_dir.display(),
+                "Eusebius starting"
+            );
 
             let options = sqlx::sqlite::SqliteConnectOptions::new()
                 .filename(app_dir.join("eusebius.db"))
@@ -37,9 +53,11 @@ pub fn run() -> tauri::Result<()> {
                     .await?;
 
                 sqlx::migrate!("./migrations").run(&pool).await?;
+                tracing::info!("database opened and migrations applied");
 
                 Ok::<_, Box<dyn std::error::Error>>(pool)
-            })?;
+            })
+            .inspect_err(|e| tracing::error!("could not open the database: {e}"))?;
 
             app.manage(DbState(pool));
 
@@ -70,6 +88,7 @@ pub fn run() -> tauri::Result<()> {
             db::child::get_children_by_family,
             db::child::delete_children,
             // Persons
+            db::persons::get_all_persons,
             db::persons::get_persons_for_family,
             db::persons::get_works_for_person,
             db::persons::get_persons_for_work,
@@ -77,6 +96,7 @@ pub fn run() -> tauri::Result<()> {
             // Baptisms
             db::baptism::add_baptism,
             db::baptism::get_baptisms,
+            db::baptism::get_baptism_candidates,
             db::baptism::delete_baptisms,
             db::baptism::update_baptism,
             // Deaths
@@ -102,12 +122,17 @@ pub fn run() -> tauri::Result<()> {
             backup::list_backups,
             backup::create_backup,
             backup::delete_backup,
+            // Import
+            import::pick_import_file,
+            import::preview_alpha5_import,
+            import::run_alpha5_import,
             // Print
             print::print_report,
             // App / misc
             general::get_app_data_dir,
             general::exit_app,
             general::show_confirm_dialog,
+            general::open_log_folder,
             db::list_tables,
         ])
         .run(tauri::generate_context!())

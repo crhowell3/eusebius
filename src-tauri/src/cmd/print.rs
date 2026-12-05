@@ -36,6 +36,7 @@ const fn file_stem(kind: ReportKind) -> &'static str {
 /// Returns an error if the database query fails or the preview cannot be
 /// written or opened.
 #[tauri::command]
+#[tracing::instrument(skip_all, err)]
 pub async fn print_report(
     app: tauri::AppHandle,
     request: ReportRequest,
@@ -47,9 +48,12 @@ pub async fn print_report(
         .clone();
 
     let report = reports::build(&pool, &request).await?;
+    let kind = request.kind().title();
     if report.sections.is_empty() {
+        tracing::info!(report = kind, "nothing to print for these options");
         return Ok(PrintOutcome::Empty);
     }
+    tracing::info!(report = kind, rows = report.row_count(), "opening print preview");
 
     let printed_on = chrono::Local::now().format("%B %-d, %Y").to_string();
     let html = document::render(&report, &printed_on);

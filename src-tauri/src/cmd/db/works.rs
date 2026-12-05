@@ -9,6 +9,7 @@ use super::DbState;
 ///
 /// Returns an error if the works cannot be retrieved.
 #[tauri::command]
+#[tracing::instrument(skip_all, err)]
 pub async fn get_works(app: tauri::AppHandle) -> Result<Vec<Work>, String> {
     let pool = app
         .try_state::<DbState>()
@@ -32,6 +33,7 @@ pub async fn get_works(app: tauri::AppHandle) -> Result<Vec<Work>, String> {
 ///
 /// Returns an error if the works cannot be retrieved.
 #[tauri::command]
+#[tracing::instrument(skip_all, err)]
 pub async fn add_work(app: tauri::AppHandle, work: Work) -> Result<(), String> {
     let pool = app
         .try_state::<DbState>()
@@ -56,6 +58,7 @@ pub async fn add_work(app: tauri::AppHandle, work: Work) -> Result<(), String> {
 ///
 /// Returns an error if the work cannot be updated.
 #[tauri::command]
+#[tracing::instrument(skip_all, err)]
 pub async fn update_work(app: tauri::AppHandle, work: Work) -> Result<(), String> {
     let pool = app
         .try_state::<DbState>()
@@ -78,6 +81,7 @@ pub async fn update_work(app: tauri::AppHandle, work: Work) -> Result<(), String
 ///
 /// Returns an error if the works cannot be deleted.
 #[tauri::command]
+#[tracing::instrument(skip_all, fields(work_ids = work_ids.len()), err)]
 pub async fn delete_works(app: tauri::AppHandle, work_ids: Vec<i64>) -> Result<(), String> {
     let pool = app
         .try_state::<DbState>()

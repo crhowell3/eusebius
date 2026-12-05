@@ -22,15 +22,6 @@ CREATE TABLE IF NOT EXISTS works (
         ON DELETE SET DEFAULT
 );
 
-CREATE TABLE IF NOT EXISTS baptisms (
-    family_id       TEXT PRIMARY KEY NOT NULL,
-    last_name       TEXT NOT NULL,
-    first_name      TEXT NOT NULL,
-    date_baptized   TEXT NOT NULL,
-    witness         TEXT NOT NULL,
-    location        TEXT NOT NULL
-);
-
 CREATE TABLE IF NOT EXISTS families (
     family_id               TEXT PRIMARY KEY NOT NULL,
     mail_route              TEXT NOT NULL,
@@ -67,6 +58,22 @@ CREATE TABLE IF NOT EXISTS persons (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_persons_head_spouse_unique
 ON persons (family_id, role)
 WHERE role IN ('head', 'spouse');
+
+CREATE TABLE IF NOT EXISTS baptisms (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    person_id       INTEGER REFERENCES persons(id) ON DELETE SET NULL,
+    family_id       TEXT,
+    last_name       TEXT NOT NULL,
+    first_name      TEXT NOT NULL,
+    date_baptized   TEXT NOT NULL,
+    witness         TEXT NOT NULL DEFAULT '',
+    location        TEXT NOT NULL DEFAULT ''
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_baptisms_person_id
+ON baptisms (person_id) WHERE person_id IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_baptisms_family_id ON baptisms (family_id);
 
 CREATE TABLE IF NOT EXISTS spouses (
     family_id               TEXT PRIMARY KEY NOT NULL,

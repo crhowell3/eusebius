@@ -9,6 +9,7 @@ use super::DbState;
 ///
 /// Returns an error if the families cannot be retrieved.
 #[tauri::command]
+#[tracing::instrument(skip_all, err)]
 pub async fn get_families(app: tauri::AppHandle) -> Result<Vec<Family>, String> {
     let pool = app
         .try_state::<DbState>()
@@ -26,6 +27,7 @@ pub async fn get_families(app: tauri::AppHandle) -> Result<Vec<Family>, String> 
 ///
 /// Returns an error if the family cannot be added.
 #[tauri::command]
+#[tracing::instrument(skip_all, err)]
 pub async fn add_family(app: tauri::AppHandle, family: Family) -> Result<(), String> {
     let pool = app
         .try_state::<DbState>()
@@ -88,6 +90,7 @@ pub async fn add_family(app: tauri::AppHandle, family: Family) -> Result<(), Str
 ///
 /// Returns an error if the family cannot be updated.
 #[tauri::command]
+#[tracing::instrument(skip_all, err)]
 pub async fn update_family(app: tauri::AppHandle, family: Family) -> Result<(), String> {
     let pool = app
         .try_state::<DbState>()
@@ -125,6 +128,7 @@ pub async fn update_family(app: tauri::AppHandle, family: Family) -> Result<(), 
 ///
 /// Returns an error if the families cannot be deleted.
 #[tauri::command]
+#[tracing::instrument(skip_all, fields(family_ids = family_ids.len()), err)]
 pub async fn delete_families(app: tauri::AppHandle, family_ids: Vec<String>) -> Result<(), String> {
     if family_ids.is_empty() {
         return Ok(());

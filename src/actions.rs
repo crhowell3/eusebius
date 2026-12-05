@@ -6,6 +6,7 @@ pub enum Action {
     Baptisms,
     Deaths,
     Print,
+    Import,
     TableList,
     Backup,
     Settings,
@@ -23,6 +24,7 @@ impl Action {
             Self::Baptisms => "Baptisms",
             Self::Deaths => "Deaths",
             Self::Print => "Print reports",
+            Self::Import => "Import data",
             Self::TableList => "Table list",
             Self::Backup => "Perform backup",
             Self::Settings => "Settings",
@@ -40,6 +42,7 @@ impl Action {
             Self::Baptisms => "update-baptisms",
             Self::Deaths => "update-deaths",
             Self::Print => "print-reports",
+            Self::Import => "import-alpha5",
             Self::TableList => "view-tables",
             Self::Backup => "perform-backup",
             Self::Settings => "settings",
@@ -57,6 +60,7 @@ impl Action {
             Self::Baptisms => Some("4"),
             Self::Deaths => Some("5"),
             Self::Print => Some("p"),
+            Self::Import => Some("i"),
             Self::TableList => Some("t"),
             Self::Backup => Some("b"),
             Self::Settings => Some(","),
@@ -78,6 +82,7 @@ impl Action {
             Self::Print => {
                 "print report pdf birthdays anniversaries directory sign-up signup email deaths baptisms"
             }
+            Self::Import => "import alpha migrate asc csv members load",
             Self::TableList => "tables database browse",
             Self::Backup => "save export copy",
             Self::Settings => "preferences options",
@@ -105,13 +110,14 @@ impl Action {
     }
 }
 
-const ALL: [Action; 11] = [
+const ALL: [Action; 12] = [
     Action::Members,
     Action::Works,
     Action::Assignments,
     Action::Baptisms,
     Action::Deaths,
     Action::Print,
+    Action::Import,
     Action::TableList,
     Action::Backup,
     Action::Settings,
@@ -137,7 +143,12 @@ pub const GROUPS: &[Group] = &[
     },
     Group {
         label: "Data",
-        actions: &[Action::Print, Action::TableList, Action::Backup],
+        actions: &[
+            Action::Print,
+            Action::Import,
+            Action::TableList,
+            Action::Backup,
+        ],
     },
 ];
 

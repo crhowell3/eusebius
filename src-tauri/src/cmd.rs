@@ -1,6 +1,7 @@
 pub mod backup;
 pub mod db;
 pub mod general;
+pub mod import;
 pub mod print;
 pub mod settings;
 
