@@ -148,7 +148,7 @@ impl FamilyFilter {
             // "9315550101" or "555.0101" finds "(931) 555-0101".
             let number = digits(&word);
             number.len() >= 3
-                && number.len() == word.chars().filter(|c| c.is_ascii_alphanumeric()).count()
+                && number.len() == word.chars().filter(char::is_ascii_alphanumeric).count()
                 && phones.contains(&number)
         })
     }
@@ -278,7 +278,15 @@ mod tests {
     #[test]
     fn dropdown_values_are_distinct_sorted_and_skip_blanks() {
         let cities = distinct_values(
-            ["Springfield", "ardmore", " ", "Ardmore", "springfield ", "Pulaski"].into_iter(),
+            [
+                "Springfield",
+                "ardmore",
+                " ",
+                "Ardmore",
+                "springfield ",
+                "Pulaski",
+            ]
+            .into_iter(),
         );
         assert_eq!(cities, ["ardmore", "Pulaski", "Springfield"]);
     }

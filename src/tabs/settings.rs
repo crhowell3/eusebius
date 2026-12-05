@@ -484,7 +484,6 @@ pub fn settings_tab_body() -> Html {
                         </div>
                     </div>
                 </div>
-
             </div>
         </div>
     }

@@ -180,7 +180,15 @@ impl ImportFormat {
     #[must_use]
     pub const fn distinctive_columns(self) -> &'static [&'static str] {
         match self {
-            Self::Members => &["RT", "ADDRESS", "CITY", "STATE", "ZIP", "HOME_PHONE", "ANN_MONTH"],
+            Self::Members => &[
+                "RT",
+                "ADDRESS",
+                "CITY",
+                "STATE",
+                "ZIP",
+                "HOME_PHONE",
+                "ANN_MONTH",
+            ],
             // Every Spouses column is also a Members column.
             Self::Spouses => &[],
             Self::Children => &["GROUP", "MONTH_NUMBER"],
@@ -233,8 +241,7 @@ impl ImportFormat {
     pub const fn detail_label(self) -> &'static str {
         match self {
             Self::Members => "City",
-            Self::Spouses | Self::Children => "Household",
-            Self::Baptisms => "Household",
+            Self::Spouses | Self::Children | Self::Baptisms => "Household",
             Self::Deaths => "Died",
             Self::Works => "Category",
         }
@@ -335,9 +342,15 @@ mod tests {
                 assert!(format.columns().contains(required), "{format:?} {required}");
             }
             for distinctive in format.distinctive_columns() {
-                assert!(format.columns().contains(distinctive), "{format:?} {distinctive}");
+                assert!(
+                    format.columns().contains(distinctive),
+                    "{format:?} {distinctive}"
+                );
                 for other in ImportFormat::ALL.iter().filter(|o| **o != format) {
-                    assert!(!other.columns().contains(distinctive), "{distinctive} not distinctive");
+                    assert!(
+                        !other.columns().contains(distinctive),
+                        "{distinctive} not distinctive"
+                    );
                 }
             }
         }
