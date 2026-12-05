@@ -253,8 +253,7 @@ pub fn baptisms_form(props: &BaptismsFormProps) -> Html {
     let search_view = || {
         let active_id = matches
             .get(active_index)
-            .map(|c| format!("baptism-person-{}", c.person_id))
-            .unwrap_or_default();
+            .map_or_default(|c| format!("baptism-person-{}", c.person_id));
         html! {
             <>
                 <div class="form">
